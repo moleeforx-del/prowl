@@ -230,8 +230,9 @@ function layout() {
   W = window.innerWidth;
   H = window.innerHeight;
   narrow = W / H < 0.9;
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio, W <= 760 ? 1.25 : 1.75));
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio, W <= 760 ? 1 : 1.5));
   renderer.setSize(W, H, false);
+  composer.setPixelRatio(renderer.getPixelRatio());
   composer.setSize(W, H);
   camera.aspect = W / H;
   maxScroll = Math.max(1, document.documentElement.scrollHeight - H);

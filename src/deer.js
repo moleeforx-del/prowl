@@ -9,7 +9,7 @@ import { lionMaterial } from './lion.js';
    Model space is centimetres, +z forward, +y up, +x left. Output space: +x forward, scale S.
 ------------------------------------------------------------------- */
 const S = 0.021;
-const COUNT = 22000;
+const COUNT = typeof window !== 'undefined' && window.matchMedia('(max-width: 760px)').matches ? 10000 : 22000;
 const X = new THREE.Vector3(1, 0, 0);
 const Y = new THREE.Vector3(0, 1, 0);
 const Z = new THREE.Vector3(0, 0, 1);

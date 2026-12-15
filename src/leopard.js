@@ -10,7 +10,7 @@ import { lionMaterial } from './lion.js';
    the old lion: +x forward, metres-ish (scale S).
 ------------------------------------------------------------------- */
 const S = 0.024;
-const COUNT = 80000;
+const COUNT = typeof window !== 'undefined' && window.matchMedia('(max-width: 760px)').matches ? 30000 : 80000;
 const X = new THREE.Vector3(1, 0, 0);
 const Y = new THREE.Vector3(0, 1, 0);
 const Z = new THREE.Vector3(0, 0, 1);

@@ -440,15 +440,6 @@ export class World {
       iGold[i] = 0.18;
       iW[i] = 1.1 + patchRand() * 0.5;
     }
-    const g = new THREE.InstancedBufferGeometry();
-    g.index = blade.index;
-    g.setAttribute('position', blade.getAttribute('position'));
-    g.setAttribute('iPos', new THREE.InstancedBufferAttribute(iPos, 4));
-    g.setAttribute('iSeed', new THREE.InstancedBufferAttribute(iSeed, 1));
-    g.setAttribute('iW', new THREE.InstancedBufferAttribute(iW, 1));
-    g.setAttribute('iGold', new THREE.InstancedBufferAttribute(iGold, 1));
-    g.instanceCount = N;
-
     this.grassMat = new THREE.ShaderMaterial({
       uniforms: {
         uTime: { value: 0 },
@@ -500,9 +491,48 @@ export class World {
         }`,
       side: THREE.DoubleSide,
     });
-    const mesh = new THREE.Mesh(g, this.grassMat);
-    mesh.frustumCulled = false;
-    this.scene.add(mesh);
+    // Each patch has real bounds, so Three.js skips grass outside the camera.
+    // The shader places blades in world space; bounds from the tiny source blade
+    // would be incorrect, hence the explicit boxes for these spatial patches.
+    const CELL = 12;
+    const cells = new Map();
+    const keyFor = (i) => `${Math.floor(iPos[i * 4] / CELL)},${Math.floor(iPos[i * 4 + 1] / CELL)}`;
+    for (let i = 0; i < N; i++) {
+      const key = keyFor(i);
+      let cell = cells.get(key);
+      if (!cell) {
+        const [x, z] = key.split(',').map(Number);
+        cells.set(key, cell = { x, z, count: 0, cursor: 0 });
+      }
+      cell.count++;
+    }
+    this.grassChunks = [];
+    for (const cell of cells.values()) {
+      const patch = new THREE.InstancedBufferGeometry();
+      patch.index = blade.index;
+      patch.setAttribute('position', blade.getAttribute('position'));
+      for (const [name, size] of [['iPos', 4], ['iSeed', 1], ['iW', 1], ['iGold', 1]]) {
+        patch.setAttribute(name, new THREE.InstancedBufferAttribute(new Float32Array(cell.count * size), size));
+      }
+      patch.instanceCount = cell.count;
+      patch.boundingBox = new THREE.Box3(
+        new THREE.Vector3(cell.x * CELL - 1, -0.1, cell.z * CELL - 1),
+        new THREE.Vector3((cell.x + 1) * CELL + 1, 1.5, (cell.z + 1) * CELL + 1),
+      );
+      patch.boundingSphere = patch.boundingBox.getBoundingSphere(new THREE.Sphere());
+      const mesh = new THREE.Mesh(patch, this.grassMat);
+      this.grassChunks.push(mesh);
+      this.scene.add(mesh);
+      cell.geometry = patch;
+    }
+    for (let i = 0; i < N; i++) {
+      const cell = cells.get(keyFor(i)), a = cell.geometry.attributes;
+      const to = cell.cursor++;
+      a.iPos.array.set(iPos.subarray(i * 4, i * 4 + 4), to * 4);
+      a.iSeed.array[to] = iSeed[i];
+      a.iW.array[to] = iW[i];
+      a.iGold.array[to] = iGold[i];
+    }
   }
 
   // Snow falling over the mountain pass, only where the leopard is in it.
@@ -555,6 +585,10 @@ export class World {
 
   // per-frame: falling snow
   update(time, camPos, leoPos, leoS, scale) {
+    for (const mesh of this.grassChunks) {
+      const bounds = mesh.geometry.boundingSphere;
+      mesh.visible = bounds.center.distanceToSquared(camPos) < (95 + bounds.radius) ** 2;
+    }
     const su = this.snowMat.uniforms;
     su.uTime.value = time;
     su.uCam.value.copy(camPos);
