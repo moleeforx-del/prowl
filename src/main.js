@@ -230,6 +230,7 @@ function layout() {
   W = window.innerWidth;
   H = window.innerHeight;
   narrow = W / H < 0.9;
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio, W <= 760 ? 1.25 : 1.75));
   renderer.setSize(W, H, false);
   composer.setSize(W, H);
   camera.aspect = W / H;
@@ -320,6 +321,7 @@ function easeCamera(dt) {
 const cf = world.frame(0);
 const anchor = new THREE.Vector3();
 const feedCamera = new THREE.Vector3(), feedLook = new THREE.Vector3();
+const cameraRight = new THREE.Vector3(), cameraOffset = new THREE.Vector3();
 let feedW = 0;
 const leoW = new THREE.Vector3(), preyW = new THREE.Vector3();
 let pairOn = 0;
@@ -352,8 +354,18 @@ function placeCamera(intro) {
     camera.position.lerp(feedCamera, feedingShot);
     look.lerp(feedLook, feedingShot);
   }
-  camera.lookAt(look);
   camera.fov = shot.fov + (32 - shot.fov) * feedingShot + (narrow ? 12 : 0);
+  if (narrow) {
+    // Fit the animals across the actual phone width. A fixed pullback still clips
+    // them on tall screens, especially when the stag has a lead.
+    cameraOffset.copy(camera.position).sub(look);
+    cameraRight.crossVectors(UP, cameraOffset).normalize();
+    const leoWidth = Math.abs(cameraRight.dot(tmpF.copy(leoW).sub(look))) + (feedingShot > 0.9 ? 2 : 3.2);
+    const preyWidth = pairOn > 0.5 ? Math.abs(cameraRight.dot(tmpF.copy(preyW).sub(look))) + 2.6 : 0;
+    const required = Math.max(leoWidth, preyWidth) / (Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)) * camera.aspect * 0.88);
+    if (cameraOffset.length() < required) camera.position.copy(look).add(cameraOffset.setLength(required));
+  }
+  camera.lookAt(look);
   if (narrow) camera.setViewOffset(W, H, 0, H * 0.16, W, H);
   else camera.setViewOffset(W, H, -W * shot.shift, 0, W, H);
   camera.updateProjectionMatrix();

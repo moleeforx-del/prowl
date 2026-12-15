@@ -382,8 +382,9 @@ export class World {
     blade.setAttribute('position', new THREE.Float32BufferAttribute(v, 3));
     blade.setIndex([0, 1, 2, 1, 3, 2, 2, 3, 4, 3, 5, 4, 4, 5, 6]);
 
-    const FLOOR_BLADES = 1200000;
-    const PATCH_BLADES = 600000; // concentrate extra growth along the actual chase
+    const compact = typeof window !== 'undefined' && window.matchMedia('(max-width: 760px)').matches;
+    const FLOOR_BLADES = compact ? 400000 : 1200000;
+    const PATCH_BLADES = compact ? 400000 : 600000; // concentrate extra growth along the actual chase
     const N = FLOOR_BLADES + PATCH_BLADES;
     const iPos = new Float32Array(N * 4);
     const iSeed = new Float32Array(N);
