@@ -1,0 +1,584 @@
+import * as THREE from 'three';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+
+// A wireframe forest under snow. The leopard follows an unmarked line through it (no road):
+// dense trees on the far side, an open snowy glade on the camera side, snow falling throughout.
+const UP = new THREE.Vector3(0, 1, 0);
+
+function rng(seed) {
+  return () => {
+    seed = (seed * 1664525 + 1013904223) >>> 0;
+    return seed / 4294967296;
+  };
+}
+const rand = rng(1337);
+const rr = (a, b) => a + (b - a) * rand();
+const pick = (arr) => arr[Math.floor(rand() * arr.length)];
+
+function posOnly(g) {
+  const src = g.index ? g.toNonIndexed() : g;
+  const out = new THREE.BufferGeometry();
+  out.setAttribute('position', src.getAttribute('position').clone());
+  return out;
+}
+function template(parts) {
+  return {
+    fill: mergeGeometries(parts.map(posOnly)),
+    edges: mergeGeometries(parts.map((g) => posOnly(new THREE.EdgesGeometry(g, 18)))),
+  };
+}
+
+
+
+export class World {
+  constructor(scene, corridor = []) {
+    this.scene = scene;
+    this.curve = makePath();
+    this.L = this.curve.getLength();
+    // the hunt's route off the trail (arc, lat pairs): kept clear of trees and clutter
+    this.clearXZ = [];
+    const cf = this.frame(0);
+    for (let i = 0; i < corridor.length; i += 2) {
+      this.frame(corridor[i], cf);
+      this.clearXZ.push(cf.pos.x + cf.inward.x * corridor[i + 1], cf.pos.z + cf.inward.z * corridor[i + 1]);
+    }
+
+    this.lineMat = new THREE.LineBasicMaterial({ color: 0x6c6c6c });
+    this.dimLineMat = new THREE.LineBasicMaterial({ color: 0x424242 });
+    this.fillMat = new THREE.MeshBasicMaterial({
+      color: 0x121212,
+      polygonOffset: true,
+      polygonOffsetFactor: 1,
+      polygonOffsetUnits: 1,
+    });
+    this.fills = [];
+    this.edges = [];
+    this.lines = [];
+    this.dimLines = [];
+
+    this.sample();
+    this.buildGround();
+    this.buildTrees();
+    this.buildUndergrowth();
+    this.buildShafts();
+    this.buildGrass();
+    this.buildSnow();
+    this.flush();
+  }
+
+  // Frame at arc distance s (wraps): position, tangent, inward normal (toward the glade / camera side).
+  frame(s, out = { pos: new THREE.Vector3(), tan: new THREE.Vector3(), inward: new THREE.Vector3() }) {
+    const u = (((s % this.L) + this.L) % this.L) / this.L;
+    this.curve.getPointAt(u, out.pos);
+    this.curve.getTangentAt(u, out.tan);
+    out.tan.y = 0;
+    out.tan.normalize();
+    out.inward.set(-out.tan.z, 0, out.tan.x);
+    return out;
+  }
+
+  sample() {
+    const n = 900;
+    this.poly = new Float32Array(n * 2);
+    const f = this.frame(0);
+    for (let i = 0; i < n; i++) {
+      this.frame((i / n) * this.L, f);
+      this.poly[i * 2] = f.pos.x;
+      this.poly[i * 2 + 1] = f.pos.z;
+    }
+  }
+
+  // nearest point on the trail: distance, arc length and signed offset (+ = glade side)
+  nearest(x, z) {
+    let best = Infinity, bi = 0;
+    const p = this.poly;
+    for (let i = 0; i < p.length; i += 2) {
+      const d = (p[i] - x) ** 2 + (p[i + 1] - z) ** 2;
+      if (d < best) { best = d; bi = i / 2; }
+    }
+    const n = p.length / 2;
+    const j = (bi + 1) % n;
+    const tx = p[j * 2] - p[bi * 2], tz = p[j * 2 + 1] - p[bi * 2 + 1];
+    const off = (-tz * (x - p[bi * 2]) + tx * (z - p[bi * 2 + 1])) / (Math.hypot(tx, tz) || 1);
+    return { d: Math.sqrt(best), s: (bi / n) * this.L, off };
+  }
+
+  distToPath(x, z) {
+    let best = Infinity;
+    const p = this.poly;
+    for (let i = 0; i < p.length; i += 2) {
+      const d = (p[i] - x) ** 2 + (p[i + 1] - z) ** 2;
+      if (d < best) best = d;
+    }
+    return Math.sqrt(best);
+  }
+
+  cleared(x, z, r) {
+    const c = this.clearXZ, r2 = r * r;
+    for (let i = 0; i < c.length; i += 2) if ((c[i] - x) ** 2 + (c[i + 1] - z) ** 2 < r2) return true;
+    return false;
+  }
+
+  inside(x, z) {
+    const p = this.poly;
+    const n = p.length / 2;
+    let c = false;
+    for (let i = 0, j = n - 1; i < n; j = i++) {
+      const xi = p[i * 2], zi = p[i * 2 + 1], xj = p[j * 2], zj = p[j * 2 + 1];
+      if (zi > z !== zj > z && x < ((xj - xi) * (z - zi)) / (zj - zi) + xi) c = !c;
+    }
+    return c;
+  }
+
+  place(tpl, matrix) {
+    this.fills.push(tpl.fill.clone().applyMatrix4(matrix));
+    this.edges.push(tpl.edges.clone().applyMatrix4(matrix));
+  }
+
+  flush() {
+    const fill = new THREE.Mesh(mergeGeometries(this.fills), this.fillMat);
+    const edges = new THREE.LineSegments(mergeGeometries(this.edges), this.lineMat);
+    const lg = new THREE.BufferGeometry();
+    lg.setAttribute('position', new THREE.Float32BufferAttribute(this.lines, 3));
+    const dg = new THREE.BufferGeometry();
+    dg.setAttribute('position', new THREE.Float32BufferAttribute(this.dimLines, 3));
+    const lines = new THREE.LineSegments(lg, this.lineMat);
+    const dim = new THREE.LineSegments(dg, this.dimLineMat);
+    for (const o of [fill, edges, lines, dim]) o.matrixAutoUpdate = false;
+    this.scene.add(fill, edges, lines, dim);
+    this.fills = this.edges = this.lines = this.dimLines = null;
+  }
+
+  // point offset sideways from a frame (+ = glade side)
+  at(off, f) {
+    return new THREE.Vector3(f.pos.x + f.inward.x * off, 0, f.pos.z + f.inward.z * off);
+  }
+
+  buildGround() {
+    const m = new THREE.Mesh(new THREE.PlaneGeometry(1400, 1400).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: 0x0b0b0a }) /* the colour of the grass roots, so no bare land shows between blades */);
+    m.position.y = -0.01;
+    this.scene.add(m);
+
+    // leaf litter and twigs: short dim strokes over the forest floor
+    const L = this.dimLines;
+    const f = this.frame(0);
+    for (let i = 0; i < 9000; i++) {
+      this.frame(rand() * this.L, f);
+      const off = (rand() - 0.5) * 2 * Math.pow(rand(), 1.4) * 30;
+      const p = this.at(off, f);
+      p.x += rr(-1, 1);
+      p.z += rr(-1, 1);
+      const a = rand() * Math.PI;
+      const len = rr(0.08, 0.3);
+      L.push(p.x, 0.01, p.z, p.x + Math.cos(a) * len, 0.01, p.z + Math.sin(a) * len);
+    }
+  }
+
+  buildTrees() {
+    const pines = [4, 5, 7].map((tiers) => {
+      const parts = [new THREE.CylinderGeometry(0.025, 0.045, 0.32, 6).translate(0, 0.16, 0)];
+      for (let k = 0; k < tiers; k++) {
+        const t = k / tiers;
+        const r = 0.26 * (1 - t * 0.8);
+        const ch = 0.34 - t * 0.1;
+        parts.push(new THREE.ConeGeometry(r, ch, 7).translate(0, 0.22 + t * 0.66 + ch / 2, 0));
+      }
+      return template(parts);
+    });
+    const oaks = [0, 1, 2].map((v) => {
+      const parts = [
+        new THREE.CylinderGeometry(0.04, 0.07, 0.5, 7).translate(0, 0.25, 0),
+        new THREE.CylinderGeometry(0.02, 0.035, 0.3, 5).rotateZ(0.7).translate(0.09, 0.5, 0),
+        new THREE.IcosahedronGeometry(0.26, 0).scale(1.1, 0.9, 1).translate(0, 0.72, 0),
+        new THREE.IcosahedronGeometry(0.19, 0).translate(0.2, 0.62, 0.08),
+        new THREE.IcosahedronGeometry(0.17, 0).translate(-0.18, 0.64, -0.06),
+      ];
+      if (v > 0) parts.push(new THREE.IcosahedronGeometry(0.15, 0).translate(0.04, 0.9, -0.12));
+      if (v > 1) parts.push(new THREE.IcosahedronGeometry(0.14, 0).translate(-0.06, 0.56, 0.2));
+      return template(parts);
+    });
+    const birch = template([
+      new THREE.CylinderGeometry(0.012, 0.02, 1, 6).translate(0, 0.5, 0),
+      new THREE.CylinderGeometry(0.005, 0.008, 0.22, 4).rotateZ(0.8).translate(0.07, 0.7, 0),
+      new THREE.CylinderGeometry(0.005, 0.008, 0.18, 4).rotateZ(-0.9).translate(-0.06, 0.8, 0),
+      new THREE.IcosahedronGeometry(0.1, 0).scale(1, 1.5, 1).translate(0, 0.9, 0),
+      new THREE.IcosahedronGeometry(0.08, 0).scale(1, 1.4, 1).translate(0.1, 0.76, 0.03),
+    ]);
+    const snag = template([
+      new THREE.CylinderGeometry(0.015, 0.03, 1, 6).translate(0, 0.5, 0),
+      new THREE.CylinderGeometry(0.004, 0.009, 0.3, 4).rotateZ(1.0).translate(0.11, 0.62, 0),
+      new THREE.CylinderGeometry(0.004, 0.008, 0.24, 4).rotateZ(-0.7).translate(-0.08, 0.78, 0),
+      new THREE.CylinderGeometry(0.004, 0.007, 0.2, 4).rotateX(0.8).translate(0, 0.45, 0.07),
+    ]);
+    // big old trees with root flare, used to frame the trail
+    const giant = template([
+      new THREE.CylinderGeometry(0.035, 0.06, 0.62, 9).translate(0, 0.31, 0),
+      new THREE.ConeGeometry(0.11, 0.06, 9).translate(0, 0.03, 0),
+      new THREE.CylinderGeometry(0.025, 0.05, 0.36, 6).rotateZ(0.9).translate(0.15, 0.58, 0),
+      new THREE.CylinderGeometry(0.025, 0.05, 0.32, 6).rotateZ(-0.8).rotateY(1.2).translate(-0.06, 0.6, 0.12),
+      new THREE.IcosahedronGeometry(0.34, 1).scale(1.2, 0.75, 1.1).translate(0, 0.86, 0),
+      new THREE.IcosahedronGeometry(0.22, 0).translate(0.3, 0.74, 0.1),
+      new THREE.IcosahedronGeometry(0.2, 0).translate(-0.28, 0.78, -0.1),
+    ]);
+
+    const m = new THREE.Matrix4();
+    const q = new THREE.Quaternion();
+    const pos = new THREE.Vector3();
+    const scl = new THREE.Vector3();
+    const put = (tpl, x, z, h, w = 1) => {
+      pos.set(x, 0, z);
+      q.setFromAxisAngle(UP, rand() * Math.PI * 2);
+      scl.set(h * w * rr(0.85, 1.15), h, h * w * rr(0.85, 1.15));
+      m.compose(pos, q, scl);
+      if (!skip) this.place(tpl, m); // skipped trees still draw their numbers, so the rest of the forest stays put
+    };
+    let skip = false;
+
+    for (let x = -230; x <= 230; x += 3.4) {
+      for (let z = -160; z <= 160; z += 3.4) {
+        const px = x + rr(-1.5, 1.5);
+        const pz = z + rr(-1.5, 1.5);
+        const d = this.distToPath(px, pz);
+        if (d < 2.6) continue;
+        const glade = this.inside(px, pz);
+        // two narrow lanes on the far side where the side cameras stand, so they are never inside a tree
+        if (!glade && ((d > 6.4 && d < 9.8) || (d > 21.2 && d < 26.8))) continue;
+        // far side: thick at the trail edge, thinner behind (sightlines for the deep-forest camera), thick again further back.
+        // glade side: open near the trail, trees further back.
+        let p;
+        if (!glade) p = d < 6.4 ? 0.78 : d < 21.2 ? 0.1 : d < 60 ? 0.7 : d < 100 ? 0.4 : 0.1;
+        else p = d < 17 ? 0 : d < 26 ? 0.18 : d < 45 ? 0.5 : 0.25;
+        if (rand() > p) continue;
+        skip = this.cleared(px, pz, 5.5); // the lane the chase runs down stays open
+        const r = rand();
+        if (r < 0.46) put(pick(pines), px, pz, rr(8, 16));
+        else if (r < 0.72) put(pick(oaks), px, pz, rr(6, 10));
+        else if (r < 0.9) put(birch, px, pz, rr(7, 12));
+        else put(snag, px, pz, rr(5, 9));
+        skip = false;
+      }
+    }
+
+    // giants along the far edge of the forest
+    const f = this.frame(0);
+    for (let s = 6; s < this.L; s += rr(14, 26)) {
+      this.frame(s, f);
+      const p = this.at(-rr(4, 8), f);
+      skip = this.cleared(p.x, p.z, 8);
+      put(giant, p.x, p.z, rr(10, 13));
+      skip = false;
+    }
+
+    // walls of thick forest along the lane, from their own random numbers so nothing else moves
+    if (this.clearXZ.length) {
+      const r2 = rng(4242);
+      const q2 = new THREE.Quaternion();
+      const sets = [pines, pines, oaks, [birch]];
+      for (let x = -230; x <= 230; x += 2.6) {
+        for (let z = -160; z <= 160; z += 2.6) {
+          const px = x + (r2() - 0.5) * 2, pz = z + (r2() - 0.5) * 2;
+          const u = r2(), kind = r2(), h = 0.6 + r2() * 0.4, rot = r2();
+          if (u > 0.55 || this.inside(px, pz) || this.cleared(px, pz, 5.5) || !this.cleared(px, pz, 11)) continue;
+          if (this.distToPath(px, pz) < 6.4) continue;
+          const set = sets[Math.floor(kind * sets.length)];
+          const tpl = set[Math.floor(r2() * set.length)];
+          const ht = set === oaks ? 6 + 4 * h : 8 + 8 * h;
+          pos.set(px, 0, pz);
+          q2.setFromAxisAngle(UP, rot * Math.PI * 2);
+          scl.set(ht, ht, ht);
+          m.compose(pos, q2, scl);
+          this.place(tpl, m);
+        }
+      }
+    }
+  }
+
+  buildUndergrowth() {
+    const bush = template([
+      new THREE.IcosahedronGeometry(0.5, 0).scale(1.2, 0.7, 1).translate(0, 0.3, 0),
+      new THREE.IcosahedronGeometry(0.36, 0).translate(0.45, 0.22, 0.1),
+      new THREE.IcosahedronGeometry(0.3, 0).translate(-0.4, 0.2, -0.15),
+    ]);
+    const rock = template([new THREE.IcosahedronGeometry(1, 0).scale(1, 0.55, 0.8)]);
+    const log = template([
+      new THREE.CylinderGeometry(0.28, 0.32, 5, 9).rotateZ(Math.PI / 2).translate(0, 0.28, 0),
+      new THREE.CylinderGeometry(0.06, 0.08, 0.9, 5).rotateZ(0.5).translate(1.2, 0.55, 0.1),
+    ]);
+    const stump = template([
+      new THREE.CylinderGeometry(0.32, 0.42, 0.55, 9).translate(0, 0.27, 0),
+      new THREE.ConeGeometry(0.62, 0.14, 9).translate(0, 0.07, 0),
+    ]);
+    const mushroom = template([
+      new THREE.CylinderGeometry(0.025, 0.03, 0.14, 5).translate(0, 0.07, 0),
+      new THREE.ConeGeometry(0.09, 0.07, 8).translate(0, 0.17, 0),
+    ]);
+
+    const m = new THREE.Matrix4();
+    const q = new THREE.Quaternion();
+    const scl = new THREE.Vector3();
+    const f = this.frame(0);
+    const drop = (tpl, s, off, size, tilt = 0.15) => {
+      this.frame(s, f);
+      const p = this.at(off, f);
+      q.setFromEuler(new THREE.Euler(rr(-tilt, tilt), rand() * 6.28, rr(-tilt, tilt)));
+      if (this.cleared(p.x, p.z, 2.5)) return;
+      scl.set(size, size, size);
+      m.compose(p, q, scl);
+      this.place(tpl, m);
+    };
+    const side = () => (rand() < 0.55 ? -1 : 1);
+    const far = () => -1; // tall clutter stays on the far side, out of the camera's way
+
+    for (let i = 0; i < 420; i++) drop(bush, rand() * this.L, far() * rr(2.6, 14), rr(0.6, 1.4), 0.15);
+    for (let i = 0; i < 220; i++) drop(rock, rand() * this.L, far() * rr(2.2, 16), rr(0.25, 1.1), 0.3);
+    for (let i = 0; i < 160; i++) drop(rock, rand() * this.L, rr(2, 18), rr(0.15, 0.4), 0.3);
+    for (let i = 0; i < 70; i++) drop(log, rand() * this.L, far() * rr(3.2, 12), rr(0.8, 1.2), 0.05);
+    for (let i = 0; i < 90; i++) drop(stump, rand() * this.L, far() * rr(2.6, 12), rr(0.7, 1.2), 0.05);
+    for (let i = 0; i < 500; i++) drop(mushroom, rand() * this.L, side() * rr(1.2, 7), rr(0.7, 1.6), 0.2);
+    // ferns: fans of arching fronds, thickest at the trail edges
+    const L = this.lines;
+    for (let i = 0; i < 1600; i++) {
+      this.frame(rand() * this.L, f);
+      const c = this.at(side() * (1.4 + Math.pow(rand(), 1.5) * 12), f);
+      const size = rr(0.45, 1.1);
+      const fronds = 5 + Math.floor(rand() * 4);
+      for (let k = 0; k < fronds; k++) {
+        const a = (k / fronds) * Math.PI * 2 + rr(-0.3, 0.3);
+        const dx = Math.cos(a), dz = Math.sin(a);
+        let px = c.x, py = 0, pz = c.z;
+        for (let j = 1; j <= 4; j++) {
+          const t = j / 4;
+          const nx = c.x + dx * size * t, nz = c.z + dz * size * t;
+          const ny = Math.sin(t * Math.PI * 0.85) * size * 0.55;
+          L.push(px, py, pz, nx, ny, nz);
+          const lx = -dz * size * 0.12 * (1 - t), lz = dx * size * 0.12 * (1 - t);
+          L.push(nx, ny, nz, nx + lx, ny - 0.04, nz + lz, nx, ny, nz, nx - lx, ny - 0.04, nz - lz);
+          px = nx; py = ny; pz = nz;
+        }
+      }
+    }
+    // grass tufts
+    const D = this.dimLines;
+    for (let i = 0; i < 9000; i++) {
+      this.frame(rand() * this.L, f);
+      const c = this.at(side() * (1 + Math.pow(rand(), 1.6) * 20), f);
+      const h = rr(0.2, 0.55);
+      for (let b = 0; b < 3; b++) {
+        const a = rand() * Math.PI * 2;
+        const lean = rr(0.05, 0.2);
+        D.push(c.x, 0, c.z, c.x + Math.cos(a) * lean, h * rr(0.7, 1), c.z + Math.sin(a) * lean);
+      }
+    }
+  }
+
+  // A carpet of grass over the whole forest floor: instanced blades bent by the wind,
+  // shorter on the trail itself, lit warm where the leopard walks.
+  buildGrass() {
+    const blade = new THREE.BufferGeometry();
+    const w = [1, 0.7, 0.35];
+    const v = [];
+    for (let i = 0; i < 3; i++) v.push(-w[i] * 0.5, i / 3, 0, w[i] * 0.5, i / 3, 0);
+    v.push(0, 1, 0);
+    blade.setAttribute('position', new THREE.Float32BufferAttribute(v, 3));
+    blade.setIndex([0, 1, 2, 1, 3, 2, 2, 3, 4, 3, 5, 4, 4, 5, 6]);
+
+    const N = 600000;
+    const iPos = new Float32Array(N * 4);
+    const iSeed = new Float32Array(N);
+    const iW = new Float32Array(N);
+    const iGold = new Float32Array(N);
+    const P = this.poly, n = P.length / 2;
+    // a full floor of grass, most blades near the trail where the camera looks
+    for (let i = 0; i < N; i++) {
+      const k = Math.floor(rand() * n);
+      const t = rand();
+      const u = i / N;
+      const off = (rand() * 2 - 1) * (u < 0.5 ? 12 : u < 0.78 ? 30 : 75);
+      const k2 = (k + 1) % n;
+      const x0 = P[k * 2] + (P[k2 * 2] - P[k * 2]) * t, z0 = P[k * 2 + 1] + (P[k2 * 2 + 1] - P[k * 2 + 1]) * t;
+      let tx = P[k2 * 2] - P[k * 2], tz = P[k2 * 2 + 1] - P[k * 2 + 1];
+      const tl = Math.hypot(tx, tz) || 1;
+      tx /= tl; tz /= tl;
+      // (most blades near the trail where the camera looks, the rest out to the treeline)
+      const along = (rand() - 0.5) * tl;
+      const x = x0 - tz * off + tx * along, z = z0 + tx * off + tz * along;
+      const d = Math.abs(off);
+      const trail = d < 1.6 ? 0.45 + 0.55 * (d / 1.6) : 1;
+      iPos[i * 4] = x;
+      iPos[i * 4 + 1] = z;
+      iPos[i * 4 + 2] = rr(0.22, 0.55) * trail * (rand() < 0.08 ? 1.6 : 1);
+      iGold[i] = 0.22;
+      iPos[i * 4 + 3] = rand() * Math.PI;
+      iSeed[i] = rand();
+      iW[i] = 1 + d / 7 + (d > 30 ? (d - 30) / 6 : 0); // far blades are wider, so fewer of them still close up the floor
+    }
+    const g = new THREE.InstancedBufferGeometry();
+    g.index = blade.index;
+    g.setAttribute('position', blade.getAttribute('position'));
+    g.setAttribute('iPos', new THREE.InstancedBufferAttribute(iPos, 4));
+    g.setAttribute('iSeed', new THREE.InstancedBufferAttribute(iSeed, 1));
+    g.setAttribute('iW', new THREE.InstancedBufferAttribute(iW, 1));
+    g.setAttribute('iGold', new THREE.InstancedBufferAttribute(iGold, 1));
+    g.instanceCount = N;
+
+    this.grassMat = new THREE.ShaderMaterial({
+      uniforms: {
+        uTime: { value: 0 },
+        uLeo: { value: new THREE.Vector3(0, 0, 0) },
+        fogColor: { value: this.scene.fog ? this.scene.fog.color : new THREE.Color(0) },
+        fogNear: { value: this.scene.fog ? this.scene.fog.near : 20 },
+        fogFar: { value: this.scene.fog ? this.scene.fog.far : 100 },
+      },
+      vertexShader: /* glsl */ `
+        attribute vec4 iPos;
+        attribute float iSeed;
+        attribute float iW;
+        attribute float iGold;
+        uniform float uTime;
+        uniform vec3 uLeo;
+        varying float vT, vSeed, vDepth, vLeo, vGold;
+        void main() {
+          float t = position.y, h = iPos.z;
+          float c = cos(iPos.w), s = sin(iPos.w);
+          float wid = (0.045 + 0.03 * fract(iSeed * 5.3)) * iW;
+          vec3 p = vec3(position.x * wid * c, t * h, position.x * wid * s);
+          // each blade arcs over a little, and the wind rolls across the floor in gusts
+          float arc = (0.15 + 0.4 * fract(iSeed * 7.13)) * t * t * h;
+          float gust = sin(uTime * 1.3 + iPos.x * 0.32 + iPos.y * 0.21) * 0.6 + sin(uTime * 2.7 + iPos.x * 1.1 + iSeed * 6.0) * 0.4;
+          p.xz += vec2(-s, c) * arc + vec2(0.8, 0.5) * gust * 0.09 * t * t * h;
+          p.xz += iPos.xy;
+          vec4 mv = modelViewMatrix * vec4(p, 1.0);
+          vDepth = -mv.z;
+          vT = t;
+          vSeed = iSeed;
+          vGold = iGold;
+          vec2 dl = iPos.xy - uLeo.xz;
+          vLeo = exp(-dot(dl, dl) / 7.0);
+          gl_Position = projectionMatrix * mv;
+        }`,
+      fragmentShader: /* glsl */ `
+        uniform vec3 fogColor;
+        uniform float fogNear, fogFar;
+        varying float vT, vSeed, vDepth, vLeo, vGold;
+        void main() {
+          // the site's palette: charcoal blades with silver-grey tips, some catching the gold
+          vec3 base = vec3(0.008);
+          float r = fract(vSeed * 13.7);
+          vec3 tip = r > vGold ? vec3(0.075, 0.072, 0.068) : vec3(0.2, 0.11, 0.035);
+          vec3 col = mix(base, tip, pow(vT, 1.3)) * (0.7 + 0.6 * fract(vSeed * 3.1));
+          col += vec3(1.0, 0.62, 0.28) * vLeo * (0.05 + 0.25 * vT * vT);
+          float f = smoothstep(fogNear, fogFar, vDepth);
+          gl_FragColor = vec4(mix(col, fogColor, f), 1.0);
+        }`,
+      side: THREE.DoubleSide,
+    });
+    const mesh = new THREE.Mesh(g, this.grassMat);
+    mesh.frustumCulled = false;
+    this.scene.add(mesh);
+  }
+
+  // Snow falling over the mountain pass, only where the leopard is in it.
+  buildSnow() {
+    const N = 9000;
+    const p = new Float32Array(N * 3), sd = new Float32Array(N);
+    for (let i = 0; i < N; i++) {
+      p[i * 3] = rand() * 40;
+      p[i * 3 + 1] = rand() * 16;
+      p[i * 3 + 2] = rand() * 40;
+      sd[i] = rand();
+    }
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.BufferAttribute(p, 3));
+    g.setAttribute('seed', new THREE.BufferAttribute(sd, 1));
+    this.snowMat = new THREE.ShaderMaterial({
+      uniforms: { uTime: { value: 0 }, uCam: { value: new THREE.Vector3() }, uAmt: { value: 1 }, uScale: { value: 800 } },
+      vertexShader: /* glsl */ `
+        attribute float seed;
+        uniform float uTime, uScale;
+        uniform vec3 uCam;
+        varying float vA;
+        void main() {
+          vec3 box = vec3(40.0, 16.0, 40.0);
+          vec3 q = position + vec3(sin(uTime * 0.5 + seed * 20.0) * 0.6 + uTime * 0.4, -uTime * (0.7 + seed * 0.6), cos(uTime * 0.4 + seed * 13.0) * 0.6);
+          q = mod(q - uCam + box * 0.5, box) + uCam - box * 0.5;
+          q.y = mod(position.y - uTime * (0.7 + seed * 0.6), 16.0);
+          vec4 mv = modelViewMatrix * vec4(q, 1.0);
+          gl_Position = projectionMatrix * mv;
+          vA = (1.0 - smoothstep(6.0, 42.0, -mv.z)) * smoothstep(1.5, 4.0, -mv.z); // (no giant blurry flakes against the lens) // (smoothstep needs edge0 < edge1, or it returns garbage)
+          gl_PointSize = min(9.0, (0.035 + seed * 0.03) * uScale / max(0.5, -mv.z));
+        }`,
+      fragmentShader: /* glsl */ `
+        uniform float uAmt;
+        varying float vA;
+        void main() {
+          float d = length(gl_PointCoord - 0.5);
+          if (d > 0.5) discard;
+          float a = (1.0 - smoothstep(0.1, 0.5, d)) * vA * uAmt * 0.8;
+          gl_FragColor = vec4(vec3(0.85, 0.87, 0.9) * a, a);
+        }`,
+      transparent: true,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+    });
+    const pts = new THREE.Points(g, this.snowMat);
+    pts.frustumCulled = false;
+    this.scene.add(pts);
+  }
+
+  // per-frame: falling snow
+  update(time, camPos, leoPos, leoS, scale) {
+    const su = this.snowMat.uniforms;
+    su.uTime.value = time;
+    su.uCam.value.copy(camPos);
+    su.uScale.value = scale;
+    su.uAmt.value = 1;
+  }
+
+  // soft shafts of light slanting through the canopy
+  buildShafts() {
+    const mat = new THREE.ShaderMaterial({
+      vertexShader: /* glsl */ `
+        varying vec2 vUv;
+        void main() { vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
+      fragmentShader: /* glsl */ `
+        varying vec2 vUv;
+        void main() {
+          float edge = smoothstep(0.0, 0.5, vUv.x) * (1.0 - smoothstep(0.5, 1.0, vUv.x));
+          float fade = smoothstep(0.0, 0.35, vUv.y) * (1.0 - smoothstep(0.6, 1.0, vUv.y));
+          float a = edge * fade * 0.07;
+          gl_FragColor = vec4(vec3(1.0, 0.86, 0.62) * a, a);
+        }`,
+      transparent: true,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+      side: THREE.DoubleSide,
+    });
+    const geo = new THREE.PlaneGeometry(3.2, 22).translate(0, 11, 0);
+    const f = this.frame(0);
+    for (let s = 10; s < this.L; s += rr(18, 34)) {
+      this.frame(s, f);
+      const p = this.at(rr(-6, 4), f);
+      for (let k = 0; k < 2; k++) {
+        const mesh = new THREE.Mesh(geo, mat);
+        mesh.position.set(p.x, 0, p.z);
+        mesh.rotation.set(0, Math.atan2(f.tan.x, f.tan.z) + (k * Math.PI) / 2, 0);
+        mesh.rotateX(0.32);
+        mesh.scale.set(rr(0.6, 1.3), 1, 1);
+        this.scene.add(mesh);
+      }
+    }
+  }
+}
+
+function makePath() {
+  const pts = [];
+  const n = 18;
+  for (let i = 0; i < n; i++) {
+    const a = (i / n) * Math.PI * 2;
+    const r = 1 + 0.12 * Math.sin(a * 3 + 1) + 0.07 * Math.cos(a * 5);
+    pts.push(new THREE.Vector3(Math.cos(a) * 125 * r, 0, Math.sin(a) * 82 * r));
+  }
+  const c = new THREE.CatmullRomCurve3(pts, true, 'centripetal');
+  c.arcLengthDivisions = 3000;
+  return c;
+}
