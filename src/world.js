@@ -382,17 +382,19 @@ export class World {
     blade.setAttribute('position', new THREE.Float32BufferAttribute(v, 3));
     blade.setIndex([0, 1, 2, 1, 3, 2, 2, 3, 4, 3, 5, 4, 4, 5, 6]);
 
-    const N = 1200000; // twice as many blades, with fuller coverage near the chase
+    const FLOOR_BLADES = 1200000;
+    const PATCH_BLADES = 600000; // concentrate extra growth along the actual chase
+    const N = FLOOR_BLADES + PATCH_BLADES;
     const iPos = new Float32Array(N * 4);
     const iSeed = new Float32Array(N);
     const iW = new Float32Array(N);
     const iGold = new Float32Array(N);
     const P = this.poly, n = P.length / 2;
     // a full floor of grass, most blades near the trail where the camera looks
-    for (let i = 0; i < N; i++) {
+    for (let i = 0; i < FLOOR_BLADES; i++) {
       const k = Math.floor(rand() * n);
       const t = rand();
-      const u = i / N;
+      const u = i / FLOOR_BLADES;
       const off = (rand() * 2 - 1) * (u < 0.58 ? 12 : u < 0.84 ? 30 : 75);
       const k2 = (k + 1) % n;
       const x0 = P[k * 2] + (P[k2 * 2] - P[k * 2]) * t, z0 = P[k * 2 + 1] + (P[k2 * 2 + 1] - P[k * 2 + 1]) * t;
@@ -410,7 +412,32 @@ export class World {
       iGold[i] = 0.22;
       iPos[i * 4 + 3] = rand() * Math.PI;
       iSeed[i] = rand();
-      iW[i] = 1 + d / 7 + (d > 30 ? (d - 30) / 6 : 0); // far blades are wider, so fewer of them still close up the floor
+      iW[i] = Math.min(3, 1 + d / 10); // keep individual blades slender in the overhead view
+    }
+    // The deep-forest run leaves the main trail. Populate its own lane directly,
+    // rather than spreading all extra blades across the surrounding forest.
+    const mainLane = [];
+    const frame = this.frame(0);
+    for (let s = 0; s <= 180; s += 1) {
+      this.frame(s, frame);
+      mainLane.push(frame.pos.x, frame.pos.z);
+    }
+    const patchRand = rng(8821);
+    for (let i = FLOOR_BLADES; i < N; i++) {
+      const lane = this.clearXZ.length > 3 && i < FLOOR_BLADES + PATCH_BLADES * 0.65 ? this.clearXZ : mainLane;
+      const segment = Math.floor(patchRand() * (lane.length / 2 - 1)) * 2;
+      const t = patchRand();
+      const dx = lane[segment + 2] - lane[segment], dz = lane[segment + 3] - lane[segment + 1];
+      const length = Math.hypot(dx, dz) || 1;
+      const off = (patchRand() * 2 - 1) * 5.5;
+      iPos[i * 4] = lane[segment] + dx * t - dz / length * off;
+      iPos[i * 4 + 1] = lane[segment + 1] + dz * t + dx / length * off;
+      // Shorter growth under the paws, lush clumps along either edge.
+      iPos[i * 4 + 2] = (0.3 + patchRand() * 0.3) * (Math.abs(off) < 1.2 ? 0.65 : 1);
+      iPos[i * 4 + 3] = patchRand() * Math.PI;
+      iSeed[i] = patchRand();
+      iGold[i] = 0.18;
+      iW[i] = 1.1 + patchRand() * 0.5;
     }
     const g = new THREE.InstancedBufferGeometry();
     g.index = blade.index;
