@@ -9,6 +9,7 @@ import { Trail, fireflies } from './lion.js';
 import { Leopard } from './leopard.js';
 import { Deer } from './deer.js';
 import { Sfx } from './sfx.js';
+import { createPreyVisibility } from './prey-visibility.js';
 import './style.css';
 
 const $ = (s) => document.querySelector(s);
@@ -29,7 +30,7 @@ const MAX_RUN = 17; // m/s: about a real leopard's top speed; a hard fling reads
    back (metres behind it, negative = in front), side (+ toward the open glade, - into the forest), up,
    ahead (where it looks along the trail), lookUp, fov, shift (+ puts the leopard right of centre). */
 const KEYS = [
-  { back: 2, side: 15, up: 4.5, ahead: 0.6, lookUp: 1.1, fov: 32, shift: 0.17 }, // hero: wide side view from the glade
+  { back: -8, side: 15, up: 4.5, ahead: 0.6, lookUp: 1.1, fov: 32, shift: 0.17 }, // hero: original wide opening from the glade
   { back: 6, side: 7, up: 1.9, ahead: 0.5, lookUp: 1.0, fov: 34, shift: -0.17 }, // scent: rear three-quarter, low in the grass
   { back: 12, side: -24, up: 1.1, ahead: 0, lookUp: 0.8, fov: 17, shift: 0.15 }, // stalk: from deep in the forest, eye level with the grass
   { back: 0.5, side: 9, up: 1.2, ahead: 0.3, lookUp: 0.9, fov: 34, shift: -0.18 }, // pounce: it bolts, ground-level profile from the glade
@@ -188,7 +189,7 @@ Leopard.load(import.meta.env.BASE_URL + 'leopard.json').then((l) => {
 // Just past the stalk it bolts, and the chase runs through the middle of the page: it jinks from side to side
 // and opens up a lead for a moment before the leopard closes it down. At the final beat the leopard leaps
 // and brings it down, and stands over it at the end of the page. Up to the strike everything is a pure
-// function of where the leopard is, so it plays forward and backward with the scroll.
+// function of where the leopard is. The stag is hidden on the return journey.
 const prey = { deer: null, caught: false, ds: null, yaw: null, downAt: -1, acc: 0, dtAcc: 0, tick: 0 };
 Deer.load(import.meta.env.BASE_URL + 'deer.json').then(() => {
   prey.deer = new Deer();
@@ -398,6 +399,7 @@ let heading = 0;
 let back = false;
 let lastTarget = 0;
 let ySmooth = window.scrollY;
+const preyVisibility = createPreyVisibility(window.scrollY);
 // Until the visitor scrolls themselves, any scroll change is the browser restoring the position
 // (reload, back button, link to a section): jump there rather than run.
 let userScrolled = false;
@@ -477,13 +479,24 @@ function tick(now) {
   const travel = Math.abs(lionV * dt) + Math.abs(step) * TURN_R;
   const bend = dt > 0 ? step / dt : 0;
 
+  const preyActive = preyVisibility(y, { back, speed: lionV, facing });
+  if (!preyActive) {
+    prey.caught = false;
+    prey.downAt = -1;
+    prey.yaw = null;
+    prey.acc = 0;
+    prey.dtAcc = 0;
+    if (prey.deer) prey.deer.points.visible = false;
+    preyPool.visible = false;
+  }
+
   const H = HUNT;
   const xL = lionS - H.home;
   routeAt(routeP(xL), RL);
   const pD = Math.max(0, routeP(Math.min(lionS, H.strike) - H.home) + gapAt(H, lionS));
   routeAt(pD, RD);
   // how deep in the forest they are: the map view takes over only in there
-  const depth = (depthNow = 0.55 - (RL.lat + RD.lat) / 2);
+  const depth = (depthNow = 0.55 - (preyActive ? (RL.lat + RD.lat) / 2 : RL.lat));
   offW = smooth((depth - 2) / 6);
   topW = smooth((depth - 20) / 10);
   camArc = RL.arc;
@@ -517,7 +530,7 @@ function tick(now) {
   const kb = since < 0 ? 0 : smooth(since / 0.35); // into the grip
   const fall = since < 0 ? 0 : smooth(since / 0.6);
   const struggle = since < 0.7 ? 0 : Math.max(0, 1 - (since - 1.0) / 3.5);
-  const leapT = !prey.caught && lionS > H.leap && lionS < H.strike ? (lionS - H.leap) / LEAP_RUN : 0;
+  const leapT = preyActive && !prey.caught && lionS > H.leap && lionS < H.strike ? (lionS - H.leap) / LEAP_RUN : 0;
   let py = 0.02;
   if (prey.yaw != null && (leapT > 0 || since >= 0)) {
     const cy = Math.cos(prey.yaw), sy = Math.sin(prey.yaw);
@@ -543,7 +556,7 @@ function tick(now) {
     pool.matrix.elements[13] = 0.01; // stays on the ground under the leap
     world.grassMat.uniforms.uLeo.value.setFromMatrixPosition(lm);
     pool.matrixWorldNeedsUpdate = true;
-    const pounce = !prey.caught && lionS > H.leap && lionS < H.strike ? (lionS - H.leap) / LEAP_RUN : 0;
+    const pounce = preyActive && !prey.caught && lionS > H.leap && lionS < H.strike ? (lionS - H.leap) / LEAP_RUN : 0;
     const speed = lion.update((travel * routeK(xL) * (1 - kb)) / LION_SCALE, dt, time, key.look > 0.05 && kb === 0 ? key.look : null, bend, pounce, kb, struggle);
     trail.shed(lion, Math.min(speed, 12) * dt * 30, time);
   }
@@ -552,7 +565,7 @@ function tick(now) {
   {
     const ds = preyAt(H, lionS);
     let state = lionS < H.home - 17 ? 'Tracking' : lionS < H.bolt ? 'Stalking' : 'Chasing';
-    if (!prey.caught && lionS >= H.strike) {
+    if (preyActive && !prey.caught && lionS >= H.strike) {
       prey.caught = true;
       prey.downAt = jump ? time - 10 : time; // restored past the strike: already down
       if (!jump) {
@@ -562,22 +575,23 @@ function tick(now) {
         hud.classList.add('pop');
       }
     } else if (prey.caught && lionS < H.strike - 1.5) {
-      prey.caught = false; // scrolled back up: it is back on its feet and running
+      prey.caught = false; // forward journey restarted before the strike
       prey.downAt = -1;
     }
-    if (prey.caught) state = 'Caught';
+    if (!preyActive) state = 'Returning';
+    else if (prey.caught) state = 'Caught';
     if (huntEl.textContent !== state) huntEl.textContent = state;
     const moved = prey.pd == null || jump ? 0 : pD - prey.pd;
     prey.pd = pD;
-    const pairWant = prey.deer && ds - lionS < 16 ? 1 : 0;
-    if (jump) pairOn = pairWant;
+    const pairWant = preyActive && prey.deer && ds - lionS < 16 ? 1 : 0;
+    if (jump || !preyActive) pairOn = pairWant;
     pairOn += (pairWant - pairOn) * (1 - Math.exp(-dt * 2.5));
     const d = prey.deer;
     if (d) {
       // knocked down: legs go, it rolls onto its side, thrown off the line by the impact
       const since = prey.downAt < 0 ? -1 : time - prey.downAt;
       const down = since < 0 ? 0 : Math.min(1, since / 0.8);
-      const visible = ds - lionS < 60;
+      const visible = preyActive && ds - lionS < 60;
       d.points.visible = visible;
       preyPool.visible = visible;
       if (visible) {
@@ -587,7 +601,7 @@ function tick(now) {
         const fleeing = Math.min(1, Math.max(0, (lionS - H.bolt + 1.5) / 1.5));
         dir.copy(bf.tan).multiplyScalar(RD.da).addScaledVector(bf.inward, RD.dl).normalize();
         const runYaw = Math.atan2(-dir.z, dir.x);
-        const want = runYaw + 0.95 * (1 - fleeing) + (moved < -0.004 && !prey.caught ? Math.PI : 0);
+        const want = runYaw + 0.95 * (1 - fleeing);
         if (prey.yaw == null || jump) prey.yaw = want;
         if (!prey.caught) prey.yaw += Math.atan2(Math.sin(want - prey.yaw), Math.cos(want - prey.yaw)) * Math.min(1, dt * 6);
         d.points.position.set(bf.pos.x + bf.inward.x * lat, 0, bf.pos.z + bf.inward.z * lat);
@@ -598,7 +612,7 @@ function tick(now) {
         preyPool.position.set(prey.px, 0.01, prey.pz);
         preyPool.rotation.y = prey.yaw;
         // while it is far ahead and grazing it only needs re-posing every few frames
-        prey.acc += moved;
+        prey.acc += Math.max(0, moved);
         prey.dtAcc += dt;
         prey.tick = (prey.tick + 1) % 3;
         if (ds - lionS < 20 || prey.caught || prey.tick === 0) {
