@@ -417,10 +417,18 @@ export class Leopard {
     this.kill = kl;
     // Feeding follows the hold: dip to bite, close the jaw, then lift slightly and chew.
     const eat = Math.min(1, Math.max(0, feeding)) * kl;
-    const bitePhase = (time % 2.8) / 2.8;
-    const dip = Math.sin(Math.PI * Math.min(1, bitePhase / 0.48)) ** 2;
-    const chew = 0.5 + 0.5 * Math.sin(time * 10.5);
-    const mouth = bitePhase < 0.48 ? 0.08 + 0.34 * dip : 0.035 + 0.14 * chew;
+    const bitePhase = (time % 3.8) / 3.8;
+    // Deliberate bite, closed-mouth tug, then three smaller chewing strokes.
+    const poses = [
+      [0, 0.055, 0], [0.14, 0.55, 1], [0.28, 0.035, 1],
+      [0.43, 0.035, -0.8], [0.56, 0.27, -0.5], [0.64, 0.04, -0.5],
+      [0.75, 0.23, -0.4], [0.83, 0.04, -0.4], [0.92, 0.18, -0.2], [1, 0.055, 0],
+    ];
+    const end = poses.findIndex((p) => p[0] > bitePhase);
+    const a = poses[end - 1], b = poses[end];
+    const t = ease((bitePhase - a[0]) / (b[0] - a[0]));
+    const mouth = a[1] + (b[1] - a[1]) * t;
+    const dip = a[2] + (b[2] - a[2]) * t;
     const pant = Math.sin(time * 5.5) * 0.8 * kl; // heaving flanks after the sprint
     const bob = ((Math.cos(TAU * c * 2) * 1.1 * w + Math.sin(TAU * (c - 0.1)) * 4.2 * r * leap + breathe) * (1 - reach) + 30 * arc) * (1 - kl)
       + (-13 + pant + Math.sin(time * 13) * 1.5 * shake) * kl;
@@ -498,11 +506,11 @@ export class Leopard {
         const want = look == null ? Math.sin(time * 0.33) * 0.5 * (1 - m) : look;
         this.yaw += (want - this.yaw) * Math.min(1, dt * 2.5);
         this.turn(j, Y, this.yaw * 0.6 * (1 - kl));
-        this.turn(j, X, 0.35 * kl + eat * (0.07 * dip - 0.05 * (1 - dip))); // lower to bite, lift to chew
+        this.turn(j, X, 0.35 * kl + eat * (0.12 * dip - 0.06)); // lower to bite, lift to chew
       }
       if (j === this.head) {
         this.turn(j, Y, this.yaw * 0.4 * (1 - kl) - bd * 0.06 + Math.sin(time * 9) * 0.16 * shake * kl); // tugs and shakes
-        this.turn(j, X, 0.3 * kl + Math.sin(time * 7) * 0.06 * shake * kl + eat * (0.1 * dip - 0.09 * (1 - dip)));
+        this.turn(j, X, 0.3 * kl + Math.sin(time * 7) * 0.06 * shake * kl + eat * (0.13 * dip - 0.11));
         this.turn(j, Z, Math.sin(time * 5.25) * 0.025 * eat);
         // a small nod with each front footfall when walking; steady and level at a gallop
         this.turn(j, X, Math.sin(TAU * c * 2 + 0.5) * 0.035 * w + Math.sin(TAU * c * 2 + 1) * 0.02 * r - 0.08 * r);
@@ -524,7 +532,7 @@ export class Leopard {
         this.turn(j, X, -k * 0.45);
         this.turn(j, Y, (ear ? 1 : -1) * k * 0.25);
       }
-      if (j === this.jaw) this.turn(j, X, (-0.12 * g * m - 0.4 * reach) * (1 - kl) - 0.22 * kl * (1 - eat) - mouth * eat);
+      if (j === this.jaw) this.turn(j, X, (0.12 * g * m + 0.4 * reach) * (1 - kl) + 0.16 * kl * (1 - eat) + mouth * eat);
       const tt = this.tail.get(j);
       if (tt !== undefined) {
         // idle: hangs and curls up at the tip; walk: low with an upturned tip; gallop: streams out as a rudder

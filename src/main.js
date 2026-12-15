@@ -319,6 +319,8 @@ function easeCamera(dt) {
 // when the stag is close ahead the shot frames the pair: centred between them, stepped back to fit both
 const cf = world.frame(0);
 const anchor = new THREE.Vector3();
+const feedCamera = new THREE.Vector3(), feedLook = new THREE.Vector3();
+let feedW = 0;
 const leoW = new THREE.Vector3(), preyW = new THREE.Vector3();
 let pairOn = 0;
 function placeCamera(intro) {
@@ -342,8 +344,16 @@ function placeCamera(intro) {
     camera.position.lerp(followCam, offW * (1 - topW));
     look.lerp(anchor, offW * (1 - topW)).setY(0.9);
   }
+  // From the leopard's exposed flank: the stag cannot cover its muzzle.
+  const feedingShot = VIEWS[view][1] ? 0 : feedW;
+  if (feedingShot > 0) {
+    feedCamera.copy(leoW).addScaledVector(fwd, 0.6).addScaledVector(zAxis, narrow ? -11 : -8.5).setY(2.1);
+    feedLook.copy(leoW).addScaledVector(fwd, 1.15).setY(0.85);
+    camera.position.lerp(feedCamera, feedingShot);
+    look.lerp(feedLook, feedingShot);
+  }
   camera.lookAt(look);
-  camera.fov = shot.fov + (narrow ? 12 : 0);
+  camera.fov = shot.fov + (32 - shot.fov) * feedingShot + (narrow ? 12 : 0);
   if (narrow) camera.setViewOffset(W, H, 0, H * 0.16, W, H);
   else camera.setViewOffset(W, H, -W * shot.shift, 0, W, H);
   camera.updateProjectionMatrix();
@@ -531,6 +541,7 @@ function tick(now) {
   const fall = since < 0 ? 0 : smooth(since / 0.6);
   const struggle = since < 0.7 ? 0 : Math.max(0, 1 - (since - 1.0) / 3.5);
   const feeding = since < 0 ? 0 : smooth((since - 4.5) / 1.2);
+  feedW = feeding;
   const leapT = preyActive && !prey.caught && lionS > H.leap && lionS < H.strike ? (lionS - H.leap) / LEAP_RUN : 0;
   let py = 0.02;
   if (prey.yaw != null && (leapT > 0 || since >= 0)) {

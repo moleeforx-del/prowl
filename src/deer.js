@@ -153,6 +153,7 @@ export class Deer {
     this.jaw = J('Jaw');
     this.ears = [J('EarL1'), J('EarR1')];
     this.tail = [J('Tail1'), J('Tail2'), J('Tail3'), J('Tail4')];
+    this.tailAxis = new THREE.Vector3();
     const leg = (pre, front, ph) => ({
       front, ph,
       bones: front
@@ -262,10 +263,13 @@ export class Deer {
       const twitch = Math.max(0, Math.sin(time * 1.3 + i * 2.1)) ** 24 * 0.5 * g;
       this.add(e, X, -0.25 * watch + 0.5 * r + twitch + 0.4 * dn);
     });
-    // tail: hangs, flicks, and goes straight up as a white flag when it runs
+    // Positive rotation lifts this rig's tail out behind the rump. Rotate with the
+    // fallen body's axis too, so the tail stays outside the hip as the stag rolls.
+    this.tailAxis.set(Math.cos(1.45 * dn), -Math.sin(1.45 * dn), 0);
     this.tail.forEach((t, i) => {
-      const flick = Math.sin(time * 6 + i) * 0.08 * (1 - al);
-      this.add(t, X, -(i === 0 ? 1.1 : 0.25) * al * (1 - dn) + flick);
+      const flick = Math.sin(time * 3.5 + i * 0.4) * 0.045 * (1 - al) * (1 - dn);
+      const lift = (i === 0 ? 1.05 : 0.12) * al * (1 - dn);
+      this.add(t, this.tailAxis, lift + (i === 0 ? 0.18 : 0.025) * dn + flick);
     });
 
     // ---- knocked over: rolls onto its side
