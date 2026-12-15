@@ -382,7 +382,7 @@ export class World {
     blade.setAttribute('position', new THREE.Float32BufferAttribute(v, 3));
     blade.setIndex([0, 1, 2, 1, 3, 2, 2, 3, 4, 3, 5, 4, 4, 5, 6]);
 
-    const N = 600000;
+    const N = 1200000; // twice as many blades, with fuller coverage near the chase
     const iPos = new Float32Array(N * 4);
     const iSeed = new Float32Array(N);
     const iW = new Float32Array(N);
@@ -393,7 +393,7 @@ export class World {
       const k = Math.floor(rand() * n);
       const t = rand();
       const u = i / N;
-      const off = (rand() * 2 - 1) * (u < 0.5 ? 12 : u < 0.78 ? 30 : 75);
+      const off = (rand() * 2 - 1) * (u < 0.58 ? 12 : u < 0.84 ? 30 : 75);
       const k2 = (k + 1) % n;
       const x0 = P[k * 2] + (P[k2 * 2] - P[k * 2]) * t, z0 = P[k * 2 + 1] + (P[k2 * 2 + 1] - P[k * 2 + 1]) * t;
       let tx = P[k2 * 2] - P[k * 2], tz = P[k2 * 2 + 1] - P[k * 2 + 1];
@@ -406,7 +406,7 @@ export class World {
       const trail = d < 1.6 ? 0.45 + 0.55 * (d / 1.6) : 1;
       iPos[i * 4] = x;
       iPos[i * 4 + 1] = z;
-      iPos[i * 4 + 2] = rr(0.22, 0.55) * trail * (rand() < 0.08 ? 1.6 : 1);
+      iPos[i * 4 + 2] = rr(0.28, 0.65) * trail * (rand() < 0.08 ? 1.6 : 1);
       iGold[i] = 0.22;
       iPos[i * 4 + 3] = rand() * Math.PI;
       iSeed[i] = rand();
@@ -440,7 +440,7 @@ export class World {
         void main() {
           float t = position.y, h = iPos.z;
           float c = cos(iPos.w), s = sin(iPos.w);
-          float wid = (0.045 + 0.03 * fract(iSeed * 5.3)) * iW;
+          float wid = (0.06 + 0.04 * fract(iSeed * 5.3)) * iW;
           vec3 p = vec3(position.x * wid * c, t * h, position.x * wid * s);
           // each blade arcs over a little, and the wind rolls across the floor in gusts
           float arc = (0.15 + 0.4 * fract(iSeed * 7.13)) * t * t * h;

@@ -375,7 +375,7 @@ export class Leopard {
    * ds: distance moved this frame in output units, look: head turn (-1..1) or null for idle glances
    * returns speed in output units per second
    */
-  update(ds, dt, time, look = null, bend = 0, pounce = 0, kill = 0, shake = 0) {
+  update(ds, dt, time, look = null, bend = 0, pounce = 0, kill = 0, shake = 0, feeding = 0) {
     // bend: turn rate (rad/s, + = turning to its left). The spine curves into the turn, the head leads,
     // the tail swings wide and the body leans in.
     this.bend += (Math.max(-3, Math.min(3, bend)) - this.bend) * Math.min(1, dt * 5);
@@ -415,6 +415,12 @@ export class Leopard {
     // kill (0..1): down over the prey, forepaws pinning it, jaws locked on its throat; shake: the struggle
     const kl = Math.min(1, Math.max(0, kill));
     this.kill = kl;
+    // Feeding follows the hold: dip to bite, close the jaw, then lift slightly and chew.
+    const eat = Math.min(1, Math.max(0, feeding)) * kl;
+    const bitePhase = (time % 2.8) / 2.8;
+    const dip = Math.sin(Math.PI * Math.min(1, bitePhase / 0.48)) ** 2;
+    const chew = 0.5 + 0.5 * Math.sin(time * 10.5);
+    const mouth = bitePhase < 0.48 ? 0.08 + 0.34 * dip : 0.035 + 0.14 * chew;
     const pant = Math.sin(time * 5.5) * 0.8 * kl; // heaving flanks after the sprint
     const bob = ((Math.cos(TAU * c * 2) * 1.1 * w + Math.sin(TAU * (c - 0.1)) * 4.2 * r * leap + breathe) * (1 - reach) + 30 * arc) * (1 - kl)
       + (-13 + pant + Math.sin(time * 13) * 1.5 * shake) * kl;
@@ -486,16 +492,18 @@ export class Leopard {
         this.turn(j, X, pitch * 1.4 + 0.12 * r + 0.1 * w - 0.06 * (1 - m) - 0.1 * reach);
         this.turn(j, Z, -roll * 0.9);
         this.turn(j, Y, -sway - bd * 0.1);
+        this.turn(j, X, eat * (0.03 + 0.05 * dip));
       }
       if (j === this.neck1) {
         const want = look == null ? Math.sin(time * 0.33) * 0.5 * (1 - m) : look;
         this.yaw += (want - this.yaw) * Math.min(1, dt * 2.5);
         this.turn(j, Y, this.yaw * 0.6 * (1 - kl));
-        this.turn(j, X, 0.35 * kl); // head down to the throat
+        this.turn(j, X, 0.35 * kl + eat * (0.07 * dip - 0.05 * (1 - dip))); // lower to bite, lift to chew
       }
       if (j === this.head) {
         this.turn(j, Y, this.yaw * 0.4 * (1 - kl) - bd * 0.06 + Math.sin(time * 9) * 0.16 * shake * kl); // tugs and shakes
-        this.turn(j, X, 0.3 * kl + Math.sin(time * 7) * 0.06 * shake * kl);
+        this.turn(j, X, 0.3 * kl + Math.sin(time * 7) * 0.06 * shake * kl + eat * (0.1 * dip - 0.09 * (1 - dip)));
+        this.turn(j, Z, Math.sin(time * 5.25) * 0.025 * eat);
         // a small nod with each front footfall when walking; steady and level at a gallop
         this.turn(j, X, Math.sin(TAU * c * 2 + 0.5) * 0.035 * w + Math.sin(TAU * c * 2 + 1) * 0.02 * r - 0.08 * r);
       }
@@ -516,7 +524,7 @@ export class Leopard {
         this.turn(j, X, -k * 0.45);
         this.turn(j, Y, (ear ? 1 : -1) * k * 0.25);
       }
-      if (j === this.jaw) this.turn(j, X, (-0.12 * g * m - 0.4 * reach) * (1 - kl) - 0.22 * kl); // pants at a gallop, jaws wide in the leap
+      if (j === this.jaw) this.turn(j, X, (-0.12 * g * m - 0.4 * reach) * (1 - kl) - 0.22 * kl * (1 - eat) - mouth * eat);
       const tt = this.tail.get(j);
       if (tt !== undefined) {
         // idle: hangs and curls up at the tip; walk: low with an upturned tip; gallop: streams out as a rudder
@@ -524,7 +532,7 @@ export class Leopard {
         const lift = (0.06 - 0.03 * tt + tip * 0.4) * (1 - m) + (0.045 - 0.03 * tt + tip) * w + (0.02 - 0.012 * tt) * r;
         const wave = Math.sin(TAU * c - tt * 3) * 0.045 * m + Math.sin(time * 1.3 - tt * 3) * 0.04 * (1 - m);
         this.turn(j, X, lift + wave * 0.6);
-        if (kl > 0) this.turn(j, Y, Math.sin(time * 3.2 - tt * 3.5) * (0.12 + 0.2 * tt) * kl); // tail lashing
+        if (kl > 0) this.turn(j, Y, Math.sin(time * (3.2 - 2 * eat) - tt * 3.5) * (0.12 + 0.2 * tt) * kl * (1 - 0.65 * eat)); // tail lashing
         this.turn(j, Y, Math.sin(time * 0.9 - tt * 2.5) * 0.06 * (1 - m) - Math.sin(TAU * c - tt * 2) * 0.05 * w + bd * 0.022);
       }
 

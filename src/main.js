@@ -530,6 +530,7 @@ function tick(now) {
   const kb = since < 0 ? 0 : smooth(since / 0.35); // into the grip
   const fall = since < 0 ? 0 : smooth(since / 0.6);
   const struggle = since < 0.7 ? 0 : Math.max(0, 1 - (since - 1.0) / 3.5);
+  const feeding = since < 0 ? 0 : smooth((since - 4.5) / 1.2);
   const leapT = preyActive && !prey.caught && lionS > H.leap && lionS < H.strike ? (lionS - H.leap) / LEAP_RUN : 0;
   let py = 0.02;
   if (prey.yaw != null && (leapT > 0 || since >= 0)) {
@@ -557,7 +558,7 @@ function tick(now) {
     world.grassMat.uniforms.uLeo.value.setFromMatrixPosition(lm);
     pool.matrixWorldNeedsUpdate = true;
     const pounce = preyActive && !prey.caught && lionS > H.leap && lionS < H.strike ? (lionS - H.leap) / LEAP_RUN : 0;
-    const speed = lion.update((travel * routeK(xL) * (1 - kb)) / LION_SCALE, dt, time, key.look > 0.05 && kb === 0 ? key.look : null, bend, pounce, kb, struggle);
+    const speed = lion.update((travel * routeK(xL) * (1 - kb)) / LION_SCALE, dt, time, key.look > 0.05 && kb === 0 ? key.look : null, bend, pounce, kb, struggle, feeding);
     trail.shed(lion, Math.min(speed, 12) * dt * 30, time);
   }
 
@@ -579,7 +580,7 @@ function tick(now) {
       prey.downAt = -1;
     }
     if (!preyActive) state = 'Returning';
-    else if (prey.caught) state = 'Caught';
+    else if (prey.caught) state = feeding > 0 ? 'Feeding' : 'Caught';
     if (huntEl.textContent !== state) huntEl.textContent = state;
     const moved = prey.pd == null || jump ? 0 : pD - prey.pd;
     prey.pd = pD;
