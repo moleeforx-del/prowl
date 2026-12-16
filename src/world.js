@@ -485,11 +485,11 @@ export class World {
           float r = fract(vSeed * 13.7);
           vec3 tip = r > vGold ? vec3(0.075, 0.072, 0.068) : vec3(0.2, 0.11, 0.035);
           vec3 col = mix(base, tip, pow(vT, 1.3)) * (0.7 + 0.6 * fract(vSeed * 3.1));
-          // Emissive upper blades feed the existing bloom pass; roots stay dark.
-          float glow = smoothstep(0.38, 1.0, vT);
-          vec3 glowColor = r > vGold ? vec3(0.62, 0.85, 0.46) : vec3(1.0, 0.62, 0.22);
-          col += glowColor * glow * (0.55 + 0.85 * fract(vSeed * 9.7));
-          col += vec3(1.0, 0.62, 0.28) * vLeo * (0.08 + 0.85 * vT * vT);
+          // Fine silver tips with occasional soft glints; most of each blade stays charcoal.
+          float glow = smoothstep(0.72, 1.0, vT);
+          float glint = smoothstep(0.91, 0.99, fract(vSeed * 9.7));
+          col += vec3(0.82, 0.83, 0.8) * glow * (0.16 + 0.95 * glint);
+          col += vec3(1.0, 0.62, 0.28) * vLeo * (0.035 + 0.35 * vT * vT);
           float f = smoothstep(fogNear, fogFar, vDepth);
           gl_FragColor = vec4(mix(col, fogColor, f), 1.0);
         }`,
