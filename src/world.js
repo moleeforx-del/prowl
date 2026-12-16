@@ -391,29 +391,35 @@ export class World {
     const iW = new Float32Array(N);
     const iGold = new Float32Array(N);
     const P = this.poly, n = P.length / 2;
-    // a full floor of grass, most blades near the trail where the camera looks
+    // Jitter one blade inside each stratum instead of scattering independently.
+    // This prevents random bare pockets. Offset spacing widens gradually away
+    // from the chase, avoiding visible borders between density bands.
+    const alongSteps = Math.ceil(this.L / (compact ? 0.5 : 0.32));
+    const acrossSteps = Math.ceil(FLOOR_BLADES / alongSteps);
+    const floorRand = rng(7129);
     for (let i = 0; i < FLOOR_BLADES; i++) {
-      const k = Math.floor(rand() * n);
-      const t = rand();
-      const u = i / FLOOR_BLADES;
-      const off = (rand() * 2 - 1) * (u < 0.58 ? 12 : u < 0.84 ? 30 : 75);
-      const k2 = (k + 1) % n;
-      const x0 = P[k * 2] + (P[k2 * 2] - P[k * 2]) * t, z0 = P[k * 2 + 1] + (P[k2 * 2 + 1] - P[k * 2 + 1]) * t;
+      const row = i % alongSteps, column = Math.floor(i / alongSteps);
+      const sample = ((row + 0.15 + floorRand() * 0.7) / alongSteps) * n;
+      const k = Math.floor(sample) % n, k2 = (k + 1) % n;
+      const t = sample - Math.floor(sample);
+      const q = ((column + 0.15 + floorRand() * 0.7) / acrossSteps) * 2 - 1;
+      const off = 8 * q + 67 * q * q * q;
+      const x0 = P[k * 2] + (P[k2 * 2] - P[k * 2]) * t;
+      const z0 = P[k * 2 + 1] + (P[k2 * 2 + 1] - P[k * 2 + 1]) * t;
       let tx = P[k2 * 2] - P[k * 2], tz = P[k2 * 2 + 1] - P[k * 2 + 1];
-      const tl = Math.hypot(tx, tz) || 1;
-      tx /= tl; tz /= tl;
-      // (most blades near the trail where the camera looks, the rest out to the treeline)
-      const along = (rand() - 0.5) * tl;
-      const x = x0 - tz * off + tx * along, z = z0 + tx * off + tz * along;
+      const length = Math.hypot(tx, tz) || 1;
+      tx /= length; tz /= length;
       const d = Math.abs(off);
-      const trail = d < 1.6 ? 0.45 + 0.55 * (d / 1.6) : 1;
-      iPos[i * 4] = x;
-      iPos[i * 4 + 1] = z;
-      iPos[i * 4 + 2] = rr(0.28, 0.65) * trail * (rand() < 0.08 ? 1.6 : 1);
-      iGold[i] = 0.22;
-      iPos[i * 4 + 3] = rand() * Math.PI;
-      iSeed[i] = rand();
-      iW[i] = Math.min(3, 1 + d / 10); // keep individual blades slender in the overhead view
+      const trail = 0.65 + 0.35 * THREE.MathUtils.smoothstep(d, 0, 2);
+      iPos[i * 4] = x0 - tz * off;
+      iPos[i * 4 + 1] = z0 + tx * off;
+      // A low continuous layer supports the taller blades without isolated tufts.
+      const height = floorRand();
+      iPos[i * 4 + 2] = (height < 0.35 ? 0.16 + height * 0.4 : 0.3 + (height - 0.35) * 0.5) * trail;
+      iGold[i] = 0.18;
+      iPos[i * 4 + 3] = floorRand() * Math.PI;
+      iSeed[i] = floorRand();
+      iW[i] = 1.15 + 0.45 * Math.min(1, d / 30);
     }
     // The deep-forest run leaves the main trail. Populate its own lane directly,
     // rather than spreading all extra blades across the surrounding forest.
@@ -430,11 +436,11 @@ export class World {
       const t = patchRand();
       const dx = lane[segment + 2] - lane[segment], dz = lane[segment + 3] - lane[segment + 1];
       const length = Math.hypot(dx, dz) || 1;
-      const off = (patchRand() * 2 - 1) * 5.5;
+      const off = (patchRand() + patchRand() - 1) * 8;
       iPos[i * 4] = lane[segment] + dx * t - dz / length * off;
       iPos[i * 4 + 1] = lane[segment + 1] + dz * t + dx / length * off;
       // Shorter growth under the paws, lush clumps along either edge.
-      iPos[i * 4 + 2] = (0.3 + patchRand() * 0.3) * (Math.abs(off) < 1.2 ? 0.65 : 1);
+      iPos[i * 4 + 2] = (0.22 + patchRand() * 0.36) * (0.7 + 0.3 * THREE.MathUtils.smoothstep(Math.abs(off), 0.5, 2.5));
       iPos[i * 4 + 3] = patchRand() * Math.PI;
       iSeed[i] = patchRand();
       iGold[i] = 0.18;
