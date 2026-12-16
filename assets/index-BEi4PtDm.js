@@ -4051,7 +4051,7 @@ void main() {
           vec4 mv = modelViewMatrix * vec4(q, 1.0);
           gl_Position = projectionMatrix * mv;
           vA = (1.0 - smoothstep(6.0, 42.0, -mv.z)) * smoothstep(1.5, 4.0, -mv.z); // (no giant blurry flakes against the lens) // (smoothstep needs edge0 < edge1, or it returns garbage)
-          gl_PointSize = min(9.0, (0.045 + seed * 0.035) * uScale / max(0.5, -mv.z));
+          gl_PointSize = min(9.0, (0.052 + seed * 0.04) * uScale / max(0.5, -mv.z));
         }`,fragmentShader:`
         uniform float uAmt;
         varying float vA;
@@ -4060,9 +4060,9 @@ void main() {
           if (d > 0.5) discard;
           // A small luminous centre and a faint soft halo, with no extra particles.
           float core = 1.0 - smoothstep(0.06, 0.28, d);
-          float halo = (1.0 - smoothstep(0.18, 0.5, d)) * 0.14;
-          float a = (core * 0.76 + halo) * vA * uAmt;
-          gl_FragColor = vec4(vec3(1.08, 1.12, 1.18) * a, a);
+          float halo = (1.0 - smoothstep(0.16, 0.5, d)) * 0.22;
+          float a = (core * 0.82 + halo) * vA * uAmt;
+          gl_FragColor = vec4(vec3(1.3, 1.36, 1.45) * a, a);
         }`,transparent:!0,depthWrite:!1,blending:2});let i=new ji(r,this.snowMat);i.frustumCulled=!1,this.scene.add(i)}update(e,t,n,r,i){for(let e of this.grassChunks){let n=e.geometry.boundingSphere;e.visible=n.center.distanceToSquared(t)<(95+n.radius)**2}let a=this.snowMat.uniforms;a.uTime.value=e,a.uCam.value.copy(t),a.uScale.value=i,a.uAmt.value=1}buildShafts(){let e=new Gr({vertexShader:`
         varying vec2 vUv;
         void main() { vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,fragmentShader:`
