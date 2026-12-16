@@ -482,6 +482,7 @@ export class World {
     }
     this.grassMat = new THREE.ShaderMaterial({
       uniforms: {
+        uCarpet: { value: 0 },
         uTime: { value: 0 },
         uLeo: { value: new THREE.Vector3(0, 0, 0) },
         fogColor: { value: this.scene.fog ? this.scene.fog.color : new THREE.Color(0) },
@@ -493,7 +494,7 @@ export class World {
         attribute float iSeed;
         attribute float iW;
         attribute float iGold;
-        uniform float uTime;
+        uniform float uTime, uCarpet;
         uniform vec3 uLeo;
         varying float vT, vSeed, vDepth, vLeo, vGold;
         void main() {
@@ -505,13 +506,20 @@ export class World {
           float arc = (0.15 + 0.4 * fract(iSeed * 7.13)) * t * t * h;
           float gust = sin(uTime * 1.3 + iPos.x * 0.32 + iPos.y * 0.21) * 0.6 + sin(uTime * 2.7 + iPos.x * 1.1 + iSeed * 6.0) * 0.4;
           p.xz += vec2(-s, c) * arc + vec2(0.8, 0.5) * gust * 0.09 * t * t * h;
-          p.xz += iPos.xy;
+          vec2 root = iPos.xy;
+          if (uCarpet > 0.5) {
+            // Wrap only at the outer edge; blades inside remain fixed in world space.
+            root = mod(root - uLeo.xz + vec2(22.0), vec2(44.0)) + uLeo.xz - vec2(22.0);
+            vec2 edge = abs(root - uLeo.xz);
+            p *= 1.0 - smoothstep(19.0, 22.0, max(edge.x, edge.y));
+          }
+          p.xz += root;
           vec4 mv = modelViewMatrix * vec4(p, 1.0);
           vDepth = -mv.z;
           vT = t;
           vSeed = iSeed;
           vGold = iGold;
-          vec2 dl = iPos.xy - uLeo.xz;
+          vec2 dl = root - uLeo.xz;
           vLeo = exp(-dot(dl, dl) / 7.0);
           gl_Position = projectionMatrix * mv;
         }`,
@@ -577,6 +585,37 @@ export class World {
       a.iW.array[to] = iW[i];
       a.iGold.array[to] = iGold[i];
     }
+
+    // A uniform short-grass understory fills gaps between the taller clumps.
+    // One small instanced draw follows the hunt without rebuilding buffers.
+    const grid = compact ? 192 : 240;
+    const carpet = new THREE.InstancedBufferGeometry();
+    carpet.index = blade.index;
+    carpet.setAttribute('position', blade.getAttribute('position'));
+    const roots = new Float32Array(grid * grid * 4);
+    const seeds = new Float32Array(grid * grid);
+    const widths = new Float32Array(grid * grid);
+    const gold = new Float32Array(grid * grid);
+    const carpetRand = rng(8215);
+    for (let i = 0; i < grid * grid; i++) {
+      roots[i * 4] = ((i % grid) + 0.25 + carpetRand() * 0.5) / grid * 44 - 22;
+      roots[i * 4 + 1] = (Math.floor(i / grid) + 0.25 + carpetRand() * 0.5) / grid * 44 - 22;
+      roots[i * 4 + 2] = 0.18 + carpetRand() * 0.14;
+      roots[i * 4 + 3] = carpetRand() * Math.PI;
+      seeds[i] = carpetRand();
+      widths[i] = 1.6 + carpetRand() * 0.4;
+      gold[i] = 0.08;
+    }
+    carpet.setAttribute('iPos', new THREE.InstancedBufferAttribute(roots, 4));
+    carpet.setAttribute('iSeed', new THREE.InstancedBufferAttribute(seeds, 1));
+    carpet.setAttribute('iW', new THREE.InstancedBufferAttribute(widths, 1));
+    carpet.setAttribute('iGold', new THREE.InstancedBufferAttribute(gold, 1));
+    carpet.instanceCount = grid * grid;
+    this.carpetMat = this.grassMat.clone();
+    this.carpetMat.uniforms.uCarpet.value = 1;
+    const carpetMesh = new THREE.Mesh(carpet, this.carpetMat);
+    carpetMesh.frustumCulled = false; // shader wraps this local patch around the animals
+    this.scene.add(carpetMesh);
   }
 
   // Snow falling over the mountain pass, only where the leopard is in it.
@@ -632,6 +671,8 @@ export class World {
 
   // per-frame: falling snow
   update(time, camPos, leoPos, leoS, scale) {
+    this.carpetMat.uniforms.uTime.value = time;
+    this.carpetMat.uniforms.uLeo.value.copy(leoPos);
     for (const mesh of this.grassChunks) {
       const bounds = mesh.geometry.boundingSphere;
       mesh.visible = bounds.center.distanceToSquared(camPos) < (95 + bounds.radius) ** 2;
