@@ -4029,7 +4029,11 @@ void main() {
           float r = fract(vSeed * 13.7);
           vec3 tip = r > vGold ? vec3(0.075, 0.072, 0.068) : vec3(0.2, 0.11, 0.035);
           vec3 col = mix(base, tip, pow(vT, 1.3)) * (0.7 + 0.6 * fract(vSeed * 3.1));
-          col += vec3(1.0, 0.62, 0.28) * vLeo * (0.05 + 0.25 * vT * vT);
+          // Emissive upper blades feed the existing bloom pass; roots stay dark.
+          float glow = smoothstep(0.38, 1.0, vT);
+          vec3 glowColor = r > vGold ? vec3(0.62, 0.85, 0.46) : vec3(1.0, 0.62, 0.22);
+          col += glowColor * glow * (0.55 + 0.85 * fract(vSeed * 9.7));
+          col += vec3(1.0, 0.62, 0.28) * vLeo * (0.08 + 0.85 * vT * vT);
           float f = smoothstep(fogNear, fogFar, vDepth);
           gl_FragColor = vec4(mix(col, fogColor, f), 1.0);
         }`,side:2});let g=new Map,_=e=>`${Math.floor(s[e*4]/12)},${Math.floor(s[e*4+1]/12)}`;for(let e=0;e<o;e++){let t=_(e),n=g.get(t);if(!n){let[e,r]=t.split(`,`).map(Number);g.set(t,n={x:e,z:r,count:0,cursor:0})}n.count++}this.grassChunks=[];for(let t of g.values()){let n=new ga;n.index=e.index,n.setAttribute(`position`,e.getAttribute(`position`));for(let[e,r]of[[`iPos`,4],[`iSeed`,1],[`iW`,1],[`iGold`,1]])n.setAttribute(e,new ai(new Float32Array(t.count*r),r));n.instanceCount=t.count,n.boundingBox=new Ht(new G(t.x*12-1,-.1,t.z*12-1),new G((t.x+1)*12+1,1.5,(t.z+1)*12+1)),n.boundingSphere=n.boundingBox.getBoundingSphere(new sn);let r=new Fr(n,this.grassMat);this.grassChunks.push(r),this.scene.add(r),t.geometry=n}for(let e=0;e<o;e++){let t=g.get(_(e)),n=t.geometry.attributes,r=t.cursor++;n.iPos.array.set(s.subarray(e*4,e*4+4),r*4),n.iSeed.array[r]=c[e],n.iW.array[r]=l[e],n.iGold.array[r]=u[e]}}buildSnow(){let e=9e3,t=new Float32Array(e*3),n=new Float32Array(e);for(let r=0;r<e;r++)t[r*3]=Z()*40,t[r*3+1]=Z()*16,t[r*3+2]=Z()*40,n[r]=Z();let r=new Cr;r.setAttribute(`position`,new J(t,3)),r.setAttribute(`seed`,new J(n,1)),this.snowMat=new Kr({uniforms:{uTime:{value:0},uCam:{value:new G},uAmt:{value:1},uScale:{value:800}},vertexShader:`
