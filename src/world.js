@@ -351,21 +351,18 @@ export class World {
     const q = new THREE.Quaternion();
     const scl = new THREE.Vector3();
     const f = this.frame(0);
+    const stoneFills = [];
     const drop = (tpl, s, off, size, tilt = 0.15) => {
       this.frame(s, f);
       const p = this.at(off, f);
       q.setFromEuler(new THREE.Euler(rr(-tilt, tilt), rand() * 6.28, rr(-tilt, tilt)));
       if (this.cleared(p.x, p.z, 2.5)) return;
-      // Solid shrub faces read as bare black holes in the grass. Keep their
-      // branch outline and let the grass show through the undergrowth.
-      if (tpl === rock) {
-        size *= 0.6;
-        p.y = -size * 0.22;
-      }
       scl.set(size, size, size);
       m.compose(p, q, scl);
-      if (tpl === bush) this.edges.push(tpl.edges.clone().applyMatrix4(m));
-      else this.place(tpl, m);
+      if (tpl === rock) {
+        stoneFills.push(tpl.fill.clone().applyMatrix4(m));
+        this.edges.push(tpl.edges.clone().applyMatrix4(m));
+      } else this.place(tpl, m);
     };
     const side = () => (rand() < 0.55 ? -1 : 1);
     const far = () => -1; // tall clutter stays on the far side, out of the camera's way
@@ -410,86 +407,65 @@ export class World {
         D.push(c.x, 0, c.z, c.x + Math.cos(a) * lean, h * rr(0.7, 1), c.z + Math.sin(a) * lean);
       }
     }
+    if (stoneFills.length) {
+      this.scene.add(new THREE.Mesh(
+        mergeGeometries(stoneFills),
+        new THREE.MeshBasicMaterial({ color: 0x3a3a36 }),
+      ));
+    }
   }
 
   // A carpet of grass over the whole forest floor: instanced blades bent by the wind,
   // shorter on the trail itself, lit warm where the leopard walks.
   buildGrass() {
     const blade = new THREE.BufferGeometry();
-    const w = [0.55, 0.62, 0.22];
-    const v = [];
-    for (let i = 0; i < 3; i++) v.push(-w[i] * 0.5, i / 3, 0, w[i] * 0.5, i / 3, 0);
-    v.push(0, 1, 0);
-    blade.setAttribute('position', new THREE.Float32BufferAttribute(v, 3));
-    blade.setIndex([0, 1, 2, 1, 3, 2, 2, 3, 4, 3, 5, 4, 4, 5, 6]);
+    const vertices = [], indices = [];
+    // Crossed ribbons stay visible from side, rear and overhead views.
+    for (let plane = 0; plane < 2; plane++) {
+      const start = vertices.length / 3;
+      for (let i = 0; i < 3; i++) {
+        const width = [1, 0.7, 0.3][i] * 0.5;
+        for (const sign of [-1, 1]) vertices.push(plane ? 0 : sign * width, i / 3, plane ? sign * width : 0);
+      }
+      vertices.push(0, 1, 0);
+      indices.push(...[0, 1, 2, 1, 3, 2, 2, 3, 4, 3, 5, 4, 4, 5, 6].map(i => start + i));
+    }
+    blade.setAttribute('position', new THREE.Float32BufferAttribute(vertices, 3));
+    blade.setIndex(indices);
 
     const compact = typeof window !== 'undefined' && window.matchMedia('(max-width: 760px)').matches;
-    const FLOOR_BLADES = compact ? 400000 : 1200000;
-    const PATCH_BLADES = compact ? 400000 : 600000; // concentrate extra growth along the actual chase
-    const N = FLOOR_BLADES + PATCH_BLADES;
+    const N = compact ? 800000 : 1800000;
     const iPos = new Float32Array(N * 4);
     const iSeed = new Float32Array(N);
     const iW = new Float32Array(N);
     const iGold = new Float32Array(N);
-    const P = this.poly, n = P.length / 2;
-    // Jitter one blade inside each stratum instead of scattering independently.
-    // This prevents random bare pockets. Offset spacing widens gradually away
-    // from the chase, avoiding visible borders between density bands.
-    const alongSteps = Math.ceil(this.L / (compact ? 0.5 : 0.32));
-    const acrossSteps = Math.ceil(FLOOR_BLADES / alongSteps);
-    const floorRand = rng(7129);
-    for (let i = 0; i < FLOOR_BLADES; i++) {
-      const row = i % alongSteps, column = Math.floor(i / alongSteps);
-      const sample = ((row + 0.15 + floorRand() * 0.7) / alongSteps) * n;
-      const k = Math.floor(sample) % n, k2 = (k + 1) % n;
-      const t = sample - Math.floor(sample);
-      const q = ((column + 0.15 + floorRand() * 0.7) / acrossSteps) * 2 - 1;
-      const off = 8 * q + 67 * q * q * q;
-      const x0 = P[k * 2] + (P[k2 * 2] - P[k * 2]) * t;
-      const z0 = P[k * 2 + 1] + (P[k2 * 2 + 1] - P[k * 2 + 1]) * t;
-      let tx = P[k2 * 2] - P[k * 2], tz = P[k2 * 2 + 1] - P[k * 2 + 1];
-      const length = Math.hypot(tx, tz) || 1;
-      tx /= length; tz /= length;
-      const d = Math.abs(off);
-      const trail = 0.65 + 0.35 * THREE.MathUtils.smoothstep(d, 0, 2);
-      iPos[i * 4] = x0 - tz * off;
-      iPos[i * 4 + 1] = z0 + tx * off;
-      // A low continuous layer supports the taller blades without isolated tufts.
-      const height = floorRand();
-      iPos[i * 4 + 2] = (height < 0.35 ? 0.16 + height * 0.4 : 0.3 + (height - 0.35) * 0.5) * trail;
-      iGold[i] = 0.18;
-      iPos[i * 4 + 3] = floorRand() * Math.PI;
-      iSeed[i] = floorRand();
-      iW[i] = 1.15 + 0.45 * Math.min(1, d / 30);
-    }
-    // The deep-forest run leaves the main trail. Populate its own lane directly,
-    // rather than spreading all extra blades across the surrounding forest.
-    const mainLane = [];
+    const alongSteps = Math.ceil(Math.sqrt(N * 300 / 120));
+    const acrossSteps = Math.ceil(N / alongSteps);
+    const grassRand = rng(7129);
     const frame = this.frame(0);
-    for (let s = 0; s <= 180; s += 1) {
-      this.frame(s, frame);
-      mainLane.push(frame.pos.x, frame.pos.z);
+    const rows = new Float32Array(alongSteps * 6);
+    for (let row = 0; row < alongSteps; row++) {
+      this.frame(-60 + (row + 0.5) / alongSteps * 300, frame);
+      rows.set([frame.pos.x, frame.pos.z, frame.inward.x, frame.inward.z, frame.tan.x, frame.tan.z], row * 6);
     }
-    const patchRand = rng(8821);
-    for (let i = FLOOR_BLADES; i < N; i++) {
-      const lane = this.clearXZ.length > 3 && i < FLOOR_BLADES + PATCH_BLADES * 0.65 ? this.clearXZ : mainLane;
-      const segment = Math.floor(patchRand() * (lane.length / 2 - 1)) * 2;
-      const t = patchRand();
-      const dx = lane[segment + 2] - lane[segment], dz = lane[segment + 3] - lane[segment + 1];
-      const length = Math.hypot(dx, dz) || 1;
-      const off = (patchRand() + patchRand() - 1) * 8;
-      iPos[i * 4] = lane[segment] + dx * t - dz / length * off;
-      iPos[i * 4 + 1] = lane[segment + 1] + dz * t + dx / length * off;
-      // Shorter growth under the paws, lush clumps along either edge.
-      iPos[i * 4 + 2] = (0.22 + patchRand() * 0.36) * (0.7 + 0.3 * THREE.MathUtils.smoothstep(Math.abs(off), 0.5, 2.5));
-      iPos[i * 4 + 3] = patchRand() * Math.PI;
-      iSeed[i] = patchRand();
-      iGold[i] = 0.18;
-      iW[i] = 1.1 + patchRand() * 0.5;
+    // One continuous field covers the whole visible story and deep-forest run.
+    // Every grid cell receives a blade; there are no extra density strips or
+    // moving patches to create clumps and exposed seams.
+    for (let i = 0; i < N; i++) {
+      const row = i % alongSteps, column = Math.floor(i / alongSteps);
+      const along = (grassRand() - 0.5) * 0.6 * 300 / alongSteps;
+      const off = -60 + (column + 0.2 + grassRand() * 0.6) / acrossSteps * 120;
+      const r = row * 6;
+      iPos[i * 4] = rows[r] + rows[r + 2] * off + rows[r + 4] * along;
+      iPos[i * 4 + 1] = rows[r + 1] + rows[r + 3] * off + rows[r + 5] * along;
+      iPos[i * 4 + 2] = 0.3 + grassRand() * 0.14;
+      iPos[i * 4 + 3] = grassRand() * Math.PI;
+      iSeed[i] = grassRand();
+      iW[i] = 1.5 + grassRand() * 0.3;
+      iGold[i] = 0.12;
     }
     this.grassMat = new THREE.ShaderMaterial({
       uniforms: {
-        uCarpet: { value: 0 },
         uTime: { value: 0 },
         uLeo: { value: new THREE.Vector3(0, 0, 0) },
         fogColor: { value: this.scene.fog ? this.scene.fog.color : new THREE.Color(0) },
@@ -501,25 +477,20 @@ export class World {
         attribute float iSeed;
         attribute float iW;
         attribute float iGold;
-        uniform float uTime, uCarpet;
+        uniform float uTime;
         uniform vec3 uLeo;
         varying float vT, vSeed, vDepth, vLeo, vGold;
         void main() {
           float t = position.y, h = iPos.z;
           float c = cos(iPos.w), s = sin(iPos.w);
           float wid = (0.045 + 0.025 * fract(iSeed * 5.3)) * iW;
-          vec3 p = vec3(position.x * wid * c, t * h, position.x * wid * s);
+          vec2 horizontal = mat2(c, s, -s, c) * position.xz * wid;
+          vec3 p = vec3(horizontal.x, t * h, horizontal.y);
           // each blade arcs over a little, and the wind rolls across the floor in gusts
           float arc = (0.15 + 0.4 * fract(iSeed * 7.13)) * t * t * h;
           float gust = sin(uTime * 1.3 + iPos.x * 0.32 + iPos.y * 0.21) * 0.6 + sin(uTime * 2.7 + iPos.x * 1.1 + iSeed * 6.0) * 0.4;
           p.xz += vec2(-s, c) * arc + vec2(0.8, 0.5) * gust * 0.09 * t * t * h;
           vec2 root = iPos.xy;
-          if (uCarpet > 0.5) {
-            // Wrap only at the outer edge; blades inside remain fixed in world space.
-            root = mod(root - uLeo.xz + vec2(22.0), vec2(44.0)) + uLeo.xz - vec2(22.0);
-            vec2 edge = abs(root - uLeo.xz);
-            p *= 1.0 - smoothstep(19.0, 22.0, max(edge.x, edge.y));
-          }
           p.xz += root;
           vec4 mv = modelViewMatrix * vec4(p, 1.0);
           vDepth = -mv.z;
@@ -593,36 +564,6 @@ export class World {
       a.iGold.array[to] = iGold[i];
     }
 
-    // A uniform short-grass understory fills gaps between the taller clumps.
-    // One small instanced draw follows the hunt without rebuilding buffers.
-    const grid = compact ? 192 : 240;
-    const carpet = new THREE.InstancedBufferGeometry();
-    carpet.index = blade.index;
-    carpet.setAttribute('position', blade.getAttribute('position'));
-    const roots = new Float32Array(grid * grid * 4);
-    const seeds = new Float32Array(grid * grid);
-    const widths = new Float32Array(grid * grid);
-    const gold = new Float32Array(grid * grid);
-    const carpetRand = rng(8215);
-    for (let i = 0; i < grid * grid; i++) {
-      roots[i * 4] = ((i % grid) + 0.25 + carpetRand() * 0.5) / grid * 44 - 22;
-      roots[i * 4 + 1] = (Math.floor(i / grid) + 0.25 + carpetRand() * 0.5) / grid * 44 - 22;
-      roots[i * 4 + 2] = 0.18 + carpetRand() * 0.14;
-      roots[i * 4 + 3] = carpetRand() * Math.PI;
-      seeds[i] = carpetRand();
-      widths[i] = 1.6 + carpetRand() * 0.4;
-      gold[i] = 0.08;
-    }
-    carpet.setAttribute('iPos', new THREE.InstancedBufferAttribute(roots, 4));
-    carpet.setAttribute('iSeed', new THREE.InstancedBufferAttribute(seeds, 1));
-    carpet.setAttribute('iW', new THREE.InstancedBufferAttribute(widths, 1));
-    carpet.setAttribute('iGold', new THREE.InstancedBufferAttribute(gold, 1));
-    carpet.instanceCount = grid * grid;
-    this.carpetMat = this.grassMat.clone();
-    this.carpetMat.uniforms.uCarpet.value = 1;
-    const carpetMesh = new THREE.Mesh(carpet, this.carpetMat);
-    carpetMesh.frustumCulled = false; // shader wraps this local patch around the animals
-    this.scene.add(carpetMesh);
   }
 
   // Snow falling over the mountain pass, only where the leopard is in it.
@@ -678,8 +619,6 @@ export class World {
 
   // per-frame: falling snow
   update(time, camPos, leoPos, leoS, scale) {
-    this.carpetMat.uniforms.uTime.value = time;
-    this.carpetMat.uniforms.uLeo.value.copy(leoPos);
     for (const mesh of this.grassChunks) {
       const bounds = mesh.geometry.boundingSphere;
       mesh.visible = bounds.center.distanceToSquared(camPos) < (95 + bounds.radius) ** 2;
