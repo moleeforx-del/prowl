@@ -155,7 +155,41 @@ export class World {
   }
 
   buildGround() {
-    const m = new THREE.Mesh(new THREE.PlaneGeometry(1400, 1400).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: 0x0b0b0a }) /* the colour of the grass roots, so no bare land shows between blades */);
+    // A continuous mat of fine growth beneath the standing blades. Previously
+    // every gap exposed a flat black plane, making even dense grass look patchy.
+    const size = 512;
+    const pixels = new Uint8Array(size * size * 4);
+    const turfRand = rng(4917);
+    for (let i = 0; i < size * size; i++) {
+      const shade = 18 + Math.floor(turfRand() * 10);
+      pixels.set([shade, shade + 1, shade, 255], i * 4);
+    }
+    for (let i = 0; i < 32000; i++) {
+      const x = turfRand() * size, y = turfRand() * size;
+      const angle = turfRand() * Math.PI * 2;
+      const length = 3 + turfRand() * 12;
+      const light = 30 + turfRand() * 24;
+      for (let step = 0; step < length; step++) {
+        const t = step / length;
+        const px = (Math.floor(x + Math.cos(angle) * step) + size) % size;
+        const py = (Math.floor(y + Math.sin(angle) * step) + size) % size;
+        const offset = (py * size + px) * 4;
+        const shade = Math.max(pixels[offset], Math.floor(light * (0.65 + 0.35 * t)));
+        pixels.set([shade, shade + 1, shade, 255], offset);
+      }
+    }
+    const turf = new THREE.DataTexture(pixels, size, size, THREE.RGBAFormat);
+    turf.wrapS = turf.wrapT = THREE.RepeatWrapping;
+    turf.repeat.set(350, 350);
+    turf.colorSpace = THREE.SRGBColorSpace;
+    turf.generateMipmaps = true;
+    turf.minFilter = THREE.LinearMipmapLinearFilter;
+    turf.magFilter = THREE.LinearFilter;
+    turf.needsUpdate = true;
+    const m = new THREE.Mesh(
+      new THREE.PlaneGeometry(1400, 1400).rotateX(-Math.PI / 2),
+      new THREE.MeshBasicMaterial({ map: turf }),
+    );
     m.position.y = -0.01;
     this.scene.add(m);
 
@@ -487,7 +521,7 @@ export class World {
         varying float vT, vSeed, vDepth, vLeo, vGold;
         void main() {
           // the site's palette: charcoal blades with silver-grey tips, some catching the gold
-          vec3 base = vec3(0.008);
+          vec3 base = vec3(0.017, 0.018, 0.017);
           float r = fract(vSeed * 13.7);
           vec3 tip = r > vGold ? vec3(0.075, 0.072, 0.068) : vec3(0.2, 0.11, 0.035);
           vec3 col = mix(base, tip, pow(vT, 1.3)) * (0.7 + 0.6 * fract(vSeed * 3.1));
