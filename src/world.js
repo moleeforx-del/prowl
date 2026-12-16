@@ -356,9 +356,16 @@ export class World {
       const p = this.at(off, f);
       q.setFromEuler(new THREE.Euler(rr(-tilt, tilt), rand() * 6.28, rr(-tilt, tilt)));
       if (this.cleared(p.x, p.z, 2.5)) return;
+      // Solid shrub faces read as bare black holes in the grass. Keep their
+      // branch outline and let the grass show through the undergrowth.
+      if (tpl === rock) {
+        size *= 0.6;
+        p.y = -size * 0.22;
+      }
       scl.set(size, size, size);
       m.compose(p, q, scl);
-      this.place(tpl, m);
+      if (tpl === bush) this.edges.push(tpl.edges.clone().applyMatrix4(m));
+      else this.place(tpl, m);
     };
     const side = () => (rand() < 0.55 ? -1 : 1);
     const far = () => -1; // tall clutter stays on the far side, out of the camera's way
@@ -409,7 +416,7 @@ export class World {
   // shorter on the trail itself, lit warm where the leopard walks.
   buildGrass() {
     const blade = new THREE.BufferGeometry();
-    const w = [1, 0.7, 0.35];
+    const w = [0.55, 0.62, 0.22];
     const v = [];
     for (let i = 0; i < 3; i++) v.push(-w[i] * 0.5, i / 3, 0, w[i] * 0.5, i / 3, 0);
     v.push(0, 1, 0);
@@ -500,7 +507,7 @@ export class World {
         void main() {
           float t = position.y, h = iPos.z;
           float c = cos(iPos.w), s = sin(iPos.w);
-          float wid = (0.06 + 0.04 * fract(iSeed * 5.3)) * iW;
+          float wid = (0.045 + 0.025 * fract(iSeed * 5.3)) * iW;
           vec3 p = vec3(position.x * wid * c, t * h, position.x * wid * s);
           // each blade arcs over a little, and the wind rolls across the floor in gusts
           float arc = (0.15 + 0.4 * fract(iSeed * 7.13)) * t * t * h;
